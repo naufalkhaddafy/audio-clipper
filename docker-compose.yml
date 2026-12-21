@@ -1,0 +1,214 @@
+name: audio-clipper
+
+services:
+  # ----------------------------------------------------------------------------
+  # PostgreSQL 16 (Primary Database with JSONB word timestamps & highlights)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: clipper-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-clipper}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-clipper_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-audio_clipper}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clipper} -d ${POSTGRES_DB:-audio_clipper}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - clipper-net
+
+  # ----------------------------------------------------------------------------
+  # Redis 7 (BullMQ Dual Queues + Pub/Sub for SSE)
+  # noeviction prevents Redis from dropping queued job keys under memory load.
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: clipper-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - clipper-net
+
+  # ----------------------------------------------------------------------------
+  # MinIO (Community fork `pgsty/minio`, local S3 storage mirroring Cloudflare R2)
+  # Note: official `minio/minio` images were removed from Docker Hub.
+  # ----------------------------------------------------------------------------
+  minio:
+    image: pgsty/minio:latest
+    container_name: clipper-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin_dev_password}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - clipper-net
+
+  # ----------------------------------------------------------------------------
+  # MinIO Bucket & Retention Lifecycle Bootstrapper (runs once & exits)
+  # ----------------------------------------------------------------------------
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: clipper-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-audio-clipper}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin_dev_password}
+      RETENTION_DAYS: ${RETENTION_DAYS:-7}
+    volumes:
+      - ./infra/minio/init.sh:/init.sh:ro
+    entrypoint: ["/bin/sh", "/init.sh"]
+    restart: "no"
+    networks:
+      - clipper-net
+
+  # ----------------------------------------------------------------------------
+  # Fastify API Server (Presigned URLs, CRUD, SSE, BullMQ producers)
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    container_name: clipper-api
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      API_PORT: 4000
+      BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-dev-byok-encryption-key-change-in-production}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@klipsuara.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin12345!}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Administrator}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-clipper}:${POSTGRES_PASSWORD:-clipper_dev_password}@postgres:5432/${POSTGRES_DB:-audio_clipper}
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3_BUCKET: ${S3_BUCKET:-audio-clipper}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin_dev_password}
+    ports:
+      - "${API_PORT:-4000}:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - clipper-net
+
+  # ----------------------------------------------------------------------------
+  # Media & AI Worker (BullMQ dual queue + FFmpeg + BBC audiowaveform)
+  # ----------------------------------------------------------------------------
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    container_name: clipper-worker
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-dev-byok-encryption-key-change-in-production}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-clipper}:${POSTGRES_PASSWORD:-clipper_dev_password}@postgres:5432/${POSTGRES_DB:-audio_clipper}
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3_BUCKET: ${S3_BUCKET:-audio-clipper}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin_dev_password}
+      WORKER_TEMP_DIR: /tmp/audio-clipper
+    volumes:
+      - worker_tmp:/tmp/audio-clipper
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    networks:
+      - clipper-net
+
+  # ----------------------------------------------------------------------------
+  # Next.js Frontend Web App (App Router, Tailwind CSS, Wavesurfer.js)
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+    container_name: clipper-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      INTERNAL_API_URL: http://api:4000
+      PORT: 3000
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - clipper-net
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  worker_tmp:
+
+networks:
+  clipper-net:
+    driver: bridge

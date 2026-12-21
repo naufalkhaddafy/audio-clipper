@@ -1,0 +1,113 @@
+// ============================================================================
+// Shared constants for queues, Redis Pub/Sub channels, limits, and media rules
+// ============================================================================
+
+export const QUEUE_NAMES = {
+  /** Heavy processing queue: preprocessing, ASR, LLM highlight detection, snapping (max 3 retries). Note: BullMQ forbids ':' in queue names. */
+  ANALYZE: 'queue-analyze',
+  /** Fast on-demand queue: FFmpeg clip cutting, fade, -14 LUFS, batch ZIP packaging */
+  EXPORT: 'queue-export',
+} as const;
+
+export const REDIS_CHANNELS = {
+  projectEvents: (projectId: string): string => `clipper:project:${projectId}:events`,
+} as const;
+
+export const MEDIA_LIMITS = {
+  MAX_UPLOAD_BYTES: 200 * 1024 * 1024, // 200 MB
+  MAX_DURATION_SECONDS: 2 * 60 * 60, // 2 hours
+  MIN_CLIP_DURATION_SECONDS: 10,
+  MAX_CLIP_DURATION_SECONDS: 300,
+  DEFAULT_CLIP_MIN_SECONDS: 30,
+  DEFAULT_CLIP_MAX_SECONDS: 60,
+  DEFAULT_RETENTION_DAYS: 7,
+} as const;
+
+export const ALLOWED_AUDIO_MIME_TYPES = [
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/ogg',
+  'application/ogg',
+] as const;
+
+export const ALLOWED_AUDIO_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.ogg'] as const;
+
+export const EXPORT_DEFAULTS = {
+  TARGET_LUFS: -14,
+  TRUE_PEAK_DB: -1.5,
+  LRA: 11,
+  FADE_MS: 150,
+} as const;
+
+export const SNAP_DEFAULTS = {
+  SILENCE_NOISE_DB: -35,
+  SILENCE_MIN_DURATION_SEC: 0.3,
+  PADDING_START_SEC: 0.35,
+  PADDING_END_SEC: 0.45,
+} as const;
+
+/**
+ * Deterministic S3 object key builders.
+ * All objects live in a private bucket and are accessed strictly via Presigned URLs.
+ */
+export const STORAGE_KEYS = {
+  sourceAudio: (projectId: string, ext: string): string =>
+    `projects/${projectId}/source/original.${ext.replace(/^\./, '').toLowerCase()}`,
+  asrAudio: (projectId: string, format: 'mp3' | 'ogg' = 'mp3'): string =>
+    `projects/${projectId}/derived/asr.${format}`,
+  waveformPeaks: (projectId: string): string =>
+    `projects/${projectId}/derived/peaks.json`,
+  singleExport: (projectId: string, exportId: string, format: 'mp3' | 'wav'): string =>
+    `projects/${projectId}/exports/${exportId}.${format}`,
+  batchExport: (projectId: string, exportId: string): string =>
+    `projects/${projectId}/exports/${exportId}.zip`,
+} as const;
+
+export const ASR_MODEL_OPTIONS = [
+  { id: 'whisper-large-v3-turbo', label: 'Whisper Large v3 Turbo (Cepat & Hemat)' },
+  { id: 'whisper-large-v3', label: 'Whisper Large v3 (Akurasi Maksimal)' },
+] as const;
+
+export const LLM_PROVIDER_PRESETS = [
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+    defaultModel: 'gemini-2.5-flash',
+    keyHintUrl: 'https://aistudio.google.com/apikey',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    keyHintUrl: 'https://platform.deepseek.com/api_keys',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1-mini',
+    keyHintUrl: 'https://platform.openai.com/api-keys',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'google/gemini-2.5-flash',
+    keyHintUrl: 'https://openrouter.ai/keys',
+  },
+  {
+    id: 'custom',
+    label: 'Custom OpenAI-Compatible',
+    baseUrl: '',
+    defaultModel: '',
+    keyHintUrl: '',
+  },
+] as const;

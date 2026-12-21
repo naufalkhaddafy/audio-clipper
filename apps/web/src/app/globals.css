@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #09090d;
+    color: #f3f4f6;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Crisp studio scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0d0e13;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b2f3f;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3e4459;
+}
+
+/* Subtle polish for Wavesurfer region handles */
+::part(region-handle) {
+  width: 6px !important;
+  border-radius: 3px;
+}

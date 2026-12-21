@@ -1,0 +1,284 @@
+// ============================================================================
+// Shared domain types matching the PostgreSQL schema and SSE contracts
+// ============================================================================
+
+export type ProjectLanguage = 'id' | 'en' | 'mixed';
+
+export type ProjectStatus =
+  | 'UPLOADING'
+  | 'PREPROCESSING'
+  | 'TRANSCRIBING'
+  | 'ANALYZING'
+  | 'SNAPPING'
+  | 'READY'
+  | 'FAILED'
+  | 'EXPIRED';
+
+export type ExportType = 'single' | 'batch_zip';
+export type ExportFormat = 'mp3' | 'wav' | 'zip';
+export type ExportStatus = 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED';
+
+export interface TranscriptWord {
+  index: number;
+  word: string;
+  start: number;
+  end: number;
+  probability?: number;
+}
+
+/**
+ * Indexed sentence segment sent to the LLM for anti-hallucination mapping.
+ * The LLM ONLY references `id` (e.g. "S001"), never raw timestamps.
+ */
+export interface TranscriptSegment {
+  id: string; // e.g., "S001", "S002"
+  text: string;
+  start: number;
+  end: number;
+  startWordIdx: number;
+  endWordIdx: number;
+}
+
+export interface SilenceInterval {
+  start: number;
+  end: number;
+  duration: number;
+}
+
+/**
+ * Structured output schema contract expected from the LLM adapter.
+ */
+export interface LlmHighlightCandidate {
+  start_segment_id: string;
+  end_segment_id: string;
+  title: string;
+  summary: string;
+  virality_score: number; // 1-100
+  reasoning: string;
+}
+
+export interface AnalyzeJobPayload {
+  projectId: string;
+  userId: string;
+}
+
+export interface ExportJobPayload {
+  exportId: string;
+  projectId: string;
+  userId: string;
+  exportType: ExportType;
+  format: ExportFormat;
+  highlightIds: string[];
+}
+
+export interface ProjectProgressEvent {
+  eventId?: number;
+  projectId: string;
+  exportId?: string | null;
+  queueName: string;
+  stage: ProjectStatus | ExportStatus;
+  progressPercent: number;
+  message: string;
+  payload?: Record<string, unknown>;
+  createdAt: string;
+}
+
+// ----------------------------------------------------------------------------
+// API Data Transfer Objects (DTOs)
+// ----------------------------------------------------------------------------
+
+export type UserRole = 'user' | 'admin';
+
+export interface SessionUserDTO {
+  id: string;
+  email: string | null;
+  displayName: string | null;
+  role: UserRole;
+  isGuest: boolean;
+  hasAsrKey: boolean;
+  hasLlmKey: boolean;
+  aiReady: boolean;
+  createdAt: string;
+}
+
+export interface AdminQueueStatsDTO {
+  waiting: number;
+  active: number;
+  delayed: number;
+  completed: number;
+  failed: number;
+}
+
+export interface AdminOverviewDTO {
+  users: {
+    total: number;
+    admins: number;
+    byokReady: number;
+  };
+  projects: {
+    total: number;
+    storageBytes: number;
+    byStatus: Record<string, number>;
+  };
+  exports: {
+    total: number;
+    ready: number;
+    failed: number;
+    storageBytes: number;
+  };
+  queues: {
+    analyze: AdminQueueStatsDTO;
+    export: AdminQueueStatsDTO;
+  };
+}
+
+export interface AdminUserDTO {
+  id: string;
+  email: string | null;
+  displayName: string | null;
+  role: UserRole;
+  hasAsrKey: boolean;
+  hasLlmKey: boolean;
+  asrModel: string | null;
+  llmModel: string | null;
+  projectCount: number;
+  exportCount: number;
+  storageBytes: number;
+  createdAt: string;
+}
+
+export interface AdminProjectDTO {
+  id: string;
+  title: string;
+  originalFilename: string;
+  ownerEmail: string | null;
+  ownerName: string | null;
+  status: ProjectStatus;
+  progressPercent: number;
+  fileSizeBytes: number;
+  durationSeconds: number | null;
+  language: ProjectLanguage;
+  highlightCount: number;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminExportDTO {
+  id: string;
+  projectId: string;
+  projectTitle: string;
+  ownerEmail: string | null;
+  exportType: ExportType;
+  format: ExportFormat;
+  status: ExportStatus;
+  fileSizeBytes: number | null;
+  errorMessage: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export type AiProviderTarget = 'asr' | 'llm';
+
+export interface AiSettingsDTO {
+  asr: {
+    provider: 'groq';
+    baseUrl: string;
+    model: string;
+    hasKey: boolean;
+    keyHint: string | null;
+    verifiedAt: string | null;
+  };
+  llm: {
+    provider: 'openai-compatible';
+    baseUrl: string;
+    model: string;
+    hasKey: boolean;
+    keyHint: string | null;
+    verifiedAt: string | null;
+  };
+  aiReady: boolean;
+  updatedAt: string | null;
+}
+
+export interface AiTestResultDTO {
+  target: AiProviderTarget;
+  ok: boolean;
+  message: string;
+  latencyMs: number;
+  modelFound?: boolean;
+}
+
+export interface ProjectDTO {
+  id: string;
+  title: string;
+  originalFilename: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  durationSeconds: number | null;
+  language: ProjectLanguage;
+  targetClipMinSec: number;
+  targetClipMaxSec: number;
+  status: ProjectStatus;
+  progressPercent: number;
+  statusMessage: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  expiresAt: string;
+  processedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HighlightDTO {
+  id: string;
+  projectId: string;
+  rank: number;
+  startSegmentId: string;
+  endSegmentId: string;
+  title: string;
+  summary: string;
+  viralityScore: number;
+  reasoning: string;
+  transcriptExcerpt: string;
+  rawStartSec: number;
+  rawEndSec: number;
+  snappedStartSec: number;
+  snappedEndSec: number;
+  userStartSec: number;
+  userEndSec: number;
+  isSelected: boolean;
+  updatedAt: string;
+}
+
+export interface CreateProjectResponseDTO {
+  project: ProjectDTO;
+  upload: {
+    method: 'PUT';
+    url: string;
+    headers: Record<string, string>;
+    storageKey: string;
+    expiresInSeconds: number;
+  };
+}
+
+export interface ExportDTO {
+  id: string;
+  projectId: string;
+  highlightId: string | null;
+  exportType: ExportType;
+  format: ExportFormat;
+  status: ExportStatus;
+  progressPercent: number;
+  fileSizeBytes: number | null;
+  durationSeconds: number | null;
+  downloadUrl: string | null;
+  downloadFilename: string | null;
+  errorMessage: string | null;
+  renderSettings: Record<string, unknown>;
+  expiresAt: string;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+

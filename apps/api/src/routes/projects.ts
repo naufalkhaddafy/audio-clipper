@@ -1,0 +1,829 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import {
+  ALLOWED_AUDIO_EXTENSIONS,
+  ALLOWED_AUDIO_MIME_TYPES,
+  MEDIA_LIMITS,
+  QUEUE_NAMES,
+  STORAGE_KEYS,
+  type CreateProjectResponseDTO,
+  type HighlightDTO,
+  type ProjectDTO,
+  type ProjectLanguage,
+  type ProjectProgressEvent,
+  type ProjectStatus,
+} from '@clipper/shared';
+import type { DbPool } from '../db.js';
+import type { AppConfig } from '../config.js';
+import type { RedisResources } from '../redis.js';
+import type { StorageService } from '../storage.js';
+import { createRequireAuth } from '../plugins/auth.js';
+import { fetchProjectEventsAfter, recordAndPublishEvent } from '../services/events.js';
+
+interface ProjectRow {
+  id: string;
+  user_id: string;
+  title: string;
+  original_filename: string;
+  mime_type: string;
+  file_size_bytes: string;
+  duration_seconds: string | null;
+  language: ProjectLanguage;
+  target_clip_min_sec: number;
+  target_clip_max_sec: number;
+  status: ProjectStatus;
+  progress_percent: number;
+  status_message: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  source_storage_key: string;
+  asr_storage_key: string | null;
+  peaks_storage_key: string | null;
+  waveform_metadata: Record<string, unknown>;
+  expires_at: Date;
+  processed_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+interface HighlightRow {
+  id: string;
+  project_id: string;
+  rank: number;
+  start_segment_id: string;
+  end_segment_id: string;
+  title: string;
+  summary: string;
+  virality_score: number;
+  reasoning: string;
+  transcript_excerpt: string;
+  raw_start_sec: string;
+  raw_end_sec: string;
+  snapped_start_sec: string;
+  snapped_end_sec: string;
+  user_start_sec: string;
+  user_end_sec: string;
+  is_selected: boolean;
+  updated_at: Date;
+}
+
+function mapProjectRow(row: ProjectRow): ProjectDTO {
+  return {
+    id: row.id,
+    title: row.title,
+    originalFilename: row.original_filename,
+    mimeType: row.mime_type,
+    fileSizeBytes: Number(row.file_size_bytes),
+    durationSeconds: row.duration_seconds !== null ? Number(row.duration_seconds) : null,
+    language: row.language,
+    targetClipMinSec: row.target_clip_min_sec,
+    targetClipMaxSec: row.target_clip_max_sec,
+    status: row.status,
+    progressPercent: row.progress_percent,
+    statusMessage: row.status_message,
+    errorCode: row.error_code,
+    errorMessage: row.error_message,
+    expiresAt: row.expires_at.toISOString(),
+    processedAt: row.processed_at ? row.processed_at.toISOString() : null,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+  };
+}
+
+function mapHighlightRow(row: HighlightRow): HighlightDTO {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    rank: row.rank,
+    startSegmentId: row.start_segment_id,
+    endSegmentId: row.end_segment_id,
+    title: row.title,
+    summary: row.summary,
+    viralityScore: row.virality_score,
+    reasoning: row.reasoning,
+    transcriptExcerpt: row.transcript_excerpt,
+    rawStartSec: Number(row.raw_start_sec),
+    rawEndSec: Number(row.raw_end_sec),
+    snappedStartSec: Number(row.snapped_start_sec),
+    snappedEndSec: Number(row.snapped_end_sec),
+    userStartSec: Number(row.user_start_sec),
+    userEndSec: Number(row.user_end_sec),
+    isSelected: row.is_selected,
+    updatedAt: row.updated_at.toISOString(),
+  };
+}
+
+const uuidParamSchema = z.object({
+  id: z.string().uuid(),
+});
+
+const highlightParamsSchema = z.object({
+  id: z.string().uuid(),
+  highlightId: z.string().uuid(),
+});
+
+const createProjectSchema = (config: AppConfig) =>
+  z
+    .object({
+      title: z.string().trim().min(1).max(160).optional(),
+      filename: z.string().trim().min(1).max(255),
+      mimeType: z.string().trim().toLowerCase(),
+      fileSizeBytes: z.number().int().positive().max(config.MAX_UPLOAD_BYTES),
+      durationSeconds: z
+        .number()
+        .positive()
+        .max(config.MAX_DURATION_SECONDS)
+        .optional(),
+      language: z.enum(['id', 'en', 'mixed']).default('id'),
+      targetClipMinSec: z
+        .number()
+        .int()
+        .min(MEDIA_LIMITS.MIN_CLIP_DURATION_SECONDS)
+        .max(MEDIA_LIMITS.MAX_CLIP_DURATION_SECONDS)
+        .default(MEDIA_LIMITS.DEFAULT_CLIP_MIN_SECONDS),
+      targetClipMaxSec: z
+        .number()
+        .int()
+        .min(MEDIA_LIMITS.MIN_CLIP_DURATION_SECONDS)
+        .max(MEDIA_LIMITS.MAX_CLIP_DURATION_SECONDS)
+        .default(MEDIA_LIMITS.DEFAULT_CLIP_MAX_SECONDS),
+    })
+    .superRefine((data, ctx) => {
+      const ext = path.extname(data.filename).toLowerCase();
+      if (!(ALLOWED_AUDIO_EXTENSIONS as readonly string[]).includes(ext)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['filename'],
+          message: `Unsupported file extension '${ext}'. Allowed: ${ALLOWED_AUDIO_EXTENSIONS.join(', ')}`,
+        });
+      }
+
+      if (!(ALLOWED_AUDIO_MIME_TYPES as readonly string[]).includes(data.mimeType)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['mimeType'],
+          message: `Unsupported MIME type '${data.mimeType}'.`,
+        });
+      }
+
+      if (data.targetClipMaxSec < data.targetClipMinSec) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['targetClipMaxSec'],
+          message: 'targetClipMaxSec must be greater than or equal to targetClipMinSec.',
+        });
+      }
+    });
+
+const confirmUploadSchema = z
+  .object({
+    durationSeconds: z.number().positive().optional(),
+  })
+  .optional();
+
+const updateHighlightSchema = z
+  .object({
+    title: z.string().trim().min(1).max(180).optional(),
+    userStartSec: z.number().min(0).optional(),
+    userEndSec: z.number().positive().optional(),
+    isSelected: z.boolean().optional(),
+  })
+  .refine(
+    (v) =>
+      v.title !== undefined ||
+      v.userStartSec !== undefined ||
+      v.userEndSec !== undefined ||
+      v.isSelected !== undefined,
+    { message: 'At least one field must be provided.' },
+  );
+
+export function registerProjectRoutes(
+  app: FastifyInstance,
+  deps: {
+    pool: DbPool;
+    config: AppConfig;
+    redis: RedisResources;
+    storage: StorageService;
+  },
+): void {
+  const { pool, config, redis, storage } = deps;
+  const requireAuth = createRequireAuth(pool, config);
+  const projectBodySchema = createProjectSchema(config);
+
+  /**
+   * 1) Create a project and return a Presigned PUT URL for direct browser upload.
+   *    Zero upload bandwidth passes through the API server.
+   */
+  app.post('/api/projects', { preHandler: requireAuth }, async (request, reply) => {
+    const parsed = projectBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'VALIDATION_ERROR',
+        details: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const user = request.authUser!;
+
+    // Strict BYOK enforcement: both ASR and LLM keys must be configured per user.
+    if (!user.aiReady) {
+      return reply.code(422).send({
+        error: 'AI_KEY_REQUIRED',
+        message:
+          'Harap lengkapi API key ASR (Groq) dan LLM di halaman Pengaturan Kunci AI sebelum mengunggah audio.',
+      });
+    }
+
+    const data = parsed.data;
+    const projectId = randomUUID();
+    const ext = path.extname(data.filename).toLowerCase();
+    const title = data.title ?? path.basename(data.filename, ext).slice(0, 160);
+    const sourceKey = STORAGE_KEYS.sourceAudio(projectId, ext);
+    const expiresAt = new Date(Date.now() + config.RETENTION_DAYS * 24 * 60 * 60 * 1000);
+
+    const insertResult = await pool.query<ProjectRow>(
+      `INSERT INTO projects (
+         id,
+         user_id,
+         title,
+         original_filename,
+         mime_type,
+         file_size_bytes,
+         duration_seconds,
+         language,
+         target_clip_min_sec,
+         target_clip_max_sec,
+         status,
+         progress_percent,
+         status_message,
+         source_storage_key,
+         expires_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'UPLOADING', 0, $11, $12, $13)
+       RETURNING *`,
+      [
+        projectId,
+        user.id,
+        title,
+        data.filename,
+        data.mimeType,
+        data.fileSizeBytes,
+        data.durationSeconds ?? null,
+        data.language,
+        data.targetClipMinSec,
+        data.targetClipMaxSec,
+        'Menunggu unggahan file audio langsung ke storage.',
+        sourceKey,
+        expiresAt,
+      ],
+    );
+
+    const row = insertResult.rows[0]!;
+    const uploadUrl = await storage.createPresignedPutUrl({
+      key: sourceKey,
+      contentType: data.mimeType,
+      contentLength: data.fileSizeBytes,
+      expiresInSeconds: config.PRESIGNED_PUT_TTL_SECONDS,
+    });
+
+    await recordAndPublishEvent(pool, redis.commandClient, {
+      projectId,
+      queueName: QUEUE_NAMES.ANALYZE,
+      stage: 'UPLOADING',
+      progressPercent: 0,
+      message: 'Proyek dibuat. Menunggu unggahan file audio.',
+    });
+
+    const response: CreateProjectResponseDTO = {
+      project: mapProjectRow(row),
+      upload: {
+        method: 'PUT',
+        url: uploadUrl,
+        headers: {
+          'Content-Type': data.mimeType,
+        },
+        storageKey: sourceKey,
+        expiresInSeconds: config.PRESIGNED_PUT_TTL_SECONDS,
+      },
+    };
+
+    return reply.code(201).send(response);
+  });
+
+  /**
+   * 2) List current user's projects.
+   */
+  app.get('/api/projects', { preHandler: requireAuth }, async (request, reply) => {
+    const user = request.authUser!;
+    const result = await pool.query<ProjectRow>(
+      `SELECT *
+       FROM projects
+       WHERE user_id = $1
+         AND status <> 'EXPIRED'
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [user.id],
+    );
+
+    return reply.send({
+      projects: result.rows.map(mapProjectRow),
+    });
+  });
+
+  /**
+   * 3) Get project metadata and status.
+   */
+  app.get('/api/projects/:id', { preHandler: requireAuth }, async (request, reply) => {
+    const params = uuidParamSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply.code(400).send({ error: 'INVALID_PROJECT_ID' });
+    }
+
+    const user = request.authUser!;
+    const result = await pool.query<ProjectRow>(
+      `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [params.data.id, user.id],
+    );
+
+    const row = result.rows[0];
+    if (!row) {
+      return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+    }
+
+    return reply.send({ project: mapProjectRow(row) });
+  });
+
+  /**
+   * 4) Confirm direct upload finished, verify object exists in S3/MinIO via
+   *    HeadObject, and enqueue heavy processing onto `queue:analyze`.
+   */
+  app.post(
+    '/api/projects/:id/confirm-upload',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const params = uuidParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'INVALID_PROJECT_ID' });
+      }
+
+      const body = confirmUploadSchema.safeParse(request.body);
+      if (!body.success) {
+        return reply.code(400).send({
+          error: 'VALIDATION_ERROR',
+          details: body.error.flatten().fieldErrors,
+        });
+      }
+
+      if (
+        body.data?.durationSeconds !== undefined &&
+        body.data.durationSeconds > config.MAX_DURATION_SECONDS
+      ) {
+        return reply.code(400).send({
+          error: 'DURATION_EXCEEDED',
+          message: `Audio duration exceeds maximum limit of ${config.MAX_DURATION_SECONDS} seconds.`,
+        });
+      }
+
+      const user = request.authUser!;
+      const projectResult = await pool.query<ProjectRow>(
+        `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [params.data.id, user.id],
+      );
+
+      const project = projectResult.rows[0];
+      if (!project) {
+        return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      }
+
+      // Idempotent guard: do not enqueue duplicate jobs if already confirmed.
+      if (project.status !== 'UPLOADING') {
+        return reply.code(200).send({
+          project: mapProjectRow(project),
+          alreadyQueued: true,
+        });
+      }
+
+      // Verify uploaded object exists in private storage and enforce real size limit.
+      const head = await storage.headObject(project.source_storage_key);
+      if (!head) {
+        return reply.code(409).send({
+          error: 'UPLOAD_NOT_FOUND',
+          message: 'Uploaded audio file was not found in object storage yet.',
+        });
+      }
+
+      if (head.contentLength <= 0) {
+        return reply.code(400).send({
+          error: 'EMPTY_UPLOAD',
+          message: 'Uploaded audio file is empty.',
+        });
+      }
+
+      if (head.contentLength > config.MAX_UPLOAD_BYTES) {
+        await storage.deleteObjects([project.source_storage_key]);
+        return reply.code(413).send({
+          error: 'FILE_TOO_LARGE',
+          message: `File exceeds maximum size limit of ${config.MAX_UPLOAD_BYTES} bytes.`,
+        });
+      }
+
+      const updatedResult = await pool.query<ProjectRow>(
+        `UPDATE projects
+         SET status = 'PREPROCESSING',
+             progress_percent = 5,
+             file_size_bytes = $1,
+             duration_seconds = COALESCE($2, duration_seconds),
+             status_message = $3
+         WHERE id = $4 AND user_id = $5 AND status = 'UPLOADING'
+         RETURNING *`,
+        [
+          head.contentLength,
+          body.data?.durationSeconds ?? null,
+          'Unggahan terverifikasi. Menunggu worker memproses audio.',
+          project.id,
+          user.id,
+        ],
+      );
+
+      const updated = updatedResult.rows[0];
+      if (!updated) {
+        // Concurrent confirm request won the race.
+        const current = await pool.query<ProjectRow>(
+          `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+          [project.id, user.id],
+        );
+        return reply.code(200).send({
+          project: mapProjectRow(current.rows[0]!),
+          alreadyQueued: true,
+        });
+      }
+
+      // Enqueue to dedicated heavy queue (`queue:analyze`) with deterministic jobId.
+      const job = await redis.analyzeQueue.add(
+        'analyze-project',
+        {
+          projectId: updated.id,
+          userId: user.id,
+        },
+        {
+          jobId: `analyze-${updated.id}`,
+        },
+      );
+
+      await recordAndPublishEvent(pool, redis.commandClient, {
+        projectId: updated.id,
+        queueName: QUEUE_NAMES.ANALYZE,
+        stage: 'PREPROCESSING',
+        progressPercent: 5,
+        message: 'File terverifikasi. Job analisis masuk ke antrean.',
+        payload: { jobId: job.id },
+      });
+
+      return reply.code(202).send({
+        project: mapProjectRow(updated),
+        jobId: job.id,
+        alreadyQueued: false,
+      });
+    },
+  );
+
+  /**
+   * 5) Real-time progress stream via Server-Sent Events (SSE).
+   *    Supports automatic replay via `Last-Event-ID` header or `?lastEventId=`.
+   */
+  app.get('/api/projects/:id/events', { preHandler: requireAuth }, async (request, reply) => {
+    const params = uuidParamSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply.code(400).send({ error: 'INVALID_PROJECT_ID' });
+    }
+
+    const user = request.authUser!;
+    const projectId = params.data.id;
+
+    const projectResult = await pool.query<ProjectRow>(
+      `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [projectId, user.id],
+    );
+
+    const project = projectResult.rows[0];
+    if (!project) {
+      return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+    }
+
+    const queryLastId =
+      typeof (request.query as Record<string, unknown>)?.lastEventId === 'string'
+        ? Number((request.query as Record<string, unknown>).lastEventId)
+        : NaN;
+    const headerLastId =
+      typeof request.headers['last-event-id'] === 'string'
+        ? Number(request.headers['last-event-id'])
+        : NaN;
+    const lastEventId = Number.isFinite(headerLastId) && headerLastId >= 0
+      ? headerLastId
+      : Number.isFinite(queryLastId) && queryLastId >= 0
+        ? queryLastId
+        : 0;
+
+    // Hijack response so Fastify keeps the socket open for SSE streaming.
+    reply.hijack();
+
+    const origin = request.headers.origin;
+    const sseHeaders: Record<string, string> = {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    };
+
+    if (origin && config.CORS_ORIGINS.includes(origin)) {
+      sseHeaders['Access-Control-Allow-Origin'] = origin;
+      sseHeaders['Access-Control-Allow-Credentials'] = 'true';
+    }
+
+    reply.raw.writeHead(200, sseHeaders);
+    reply.raw.flushHeaders?.();
+
+    let closed = false;
+    const sentEventIds = new Set<number>();
+
+    const writeEvent = (eventName: string, event: ProjectProgressEvent): void => {
+      if (closed || reply.raw.writableEnded) return;
+      if (event.eventId !== undefined) {
+        if (sentEventIds.has(event.eventId)) return;
+        sentEventIds.add(event.eventId);
+        reply.raw.write(`id: ${event.eventId}\n`);
+      }
+      reply.raw.write(`event: ${eventName}\n`);
+      reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+
+    // Subscribe BEFORE querying backlog so we never miss an event between query and subscribe.
+    let unsubscribe: (() => Promise<void>) | null = null;
+    try {
+      unsubscribe = await redis.eventBus.subscribe(projectId, (event) => {
+        writeEvent('progress', event);
+      });
+    } catch (err) {
+      request.log.error({ err, projectId }, 'Failed to subscribe to Redis SSE channel');
+      if (!reply.raw.writableEnded) {
+        reply.raw.end();
+      }
+      return;
+    }
+
+    const keepAliveTimer = setInterval(() => {
+      if (!closed && !reply.raw.writableEnded) {
+        reply.raw.write(': keepalive\n\n');
+      }
+    }, 15_000);
+
+    const cleanup = async (): Promise<void> => {
+      if (closed) return;
+      closed = true;
+      clearInterval(keepAliveTimer);
+      if (unsubscribe) {
+        await unsubscribe();
+      }
+      if (!reply.raw.writableEnded) {
+        reply.raw.end();
+      }
+    };
+
+    request.raw.on('close', () => {
+      void cleanup();
+    });
+
+    // Send initial retry interval for browser EventSource reconnection.
+    reply.raw.write('retry: 3000\n\n');
+
+    try {
+      // Replay persisted events after `lastEventId`.
+      const missedEvents = await fetchProjectEventsAfter(pool, projectId, lastEventId);
+      if (missedEvents.length > 0) {
+        for (const evt of missedEvents) {
+          writeEvent('progress', evt);
+        }
+      } else {
+        // Fallback snapshot if no events matched yet.
+        writeEvent('progress', {
+          projectId: project.id,
+          queueName: QUEUE_NAMES.ANALYZE,
+          stage: project.status,
+          progressPercent: project.progress_percent,
+          message: project.status_message ?? `Status: ${project.status}`,
+          createdAt: project.updated_at.toISOString(),
+        });
+      }
+    } catch (err) {
+      request.log.error({ err, projectId }, 'Failed to replay SSE backlog events');
+      await cleanup();
+    }
+  });
+
+  /**
+   * 6) Editor payload: returns project metadata, transcript words/segments,
+   *    highlights, and Presigned GET URLs for original audio + peaks JSON.
+   */
+  app.get(
+    '/api/projects/:id/editor-data',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const params = uuidParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'INVALID_PROJECT_ID' });
+      }
+
+      const user = request.authUser!;
+      const projectResult = await pool.query<ProjectRow>(
+        `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [params.data.id, user.id],
+      );
+
+      const project = projectResult.rows[0];
+      if (!project) {
+        return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      }
+
+      const [transcriptResult, highlightsResult, audioUrl, peaksUrl] = await Promise.all([
+        pool.query<{
+          provider: string;
+          model: string;
+          detected_language: string | null;
+          full_text: string;
+          words: unknown;
+          segments: unknown;
+        }>(
+          `SELECT provider, model, detected_language, full_text, words, segments
+           FROM transcripts
+           WHERE project_id = $1
+           LIMIT 1`,
+          [project.id],
+        ),
+        pool.query<HighlightRow>(
+          `SELECT * FROM highlights WHERE project_id = $1 ORDER BY rank ASC`,
+          [project.id],
+        ),
+        storage.createPresignedGetUrl({
+          key: project.source_storage_key,
+          responseContentType: project.mime_type,
+        }),
+        project.peaks_storage_key
+          ? storage.createPresignedGetUrl({
+              key: project.peaks_storage_key,
+              responseContentType: 'application/json',
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const transcriptRow = transcriptResult.rows[0];
+
+      return reply.send({
+        project: mapProjectRow(project),
+        media: {
+          audioUrl,
+          peaksUrl,
+          waveformMetadata: project.waveform_metadata,
+          expiresInSeconds: config.PRESIGNED_GET_TTL_SECONDS,
+        },
+        transcript: transcriptRow
+          ? {
+              provider: transcriptRow.provider,
+              model: transcriptRow.model,
+              detectedLanguage: transcriptRow.detected_language,
+              fullText: transcriptRow.full_text,
+              words: transcriptRow.words,
+              segments: transcriptRow.segments,
+            }
+          : null,
+        highlights: highlightsResult.rows.map(mapHighlightRow),
+      });
+    },
+  );
+
+  /**
+   * 7) Update user-adjusted trim bounds (0.1s precision), title, or batch selection.
+   */
+  app.patch(
+    '/api/projects/:id/highlights/:highlightId',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const params = highlightParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'INVALID_PARAMS' });
+      }
+
+      const body = updateHighlightSchema.safeParse(request.body);
+      if (!body.success) {
+        return reply.code(400).send({
+          error: 'VALIDATION_ERROR',
+          details: body.error.flatten().fieldErrors,
+        });
+      }
+
+      const user = request.authUser!;
+      const existingResult = await pool.query<HighlightRow & { duration_seconds: string | null }>(
+        `SELECT h.*, p.duration_seconds
+         FROM highlights h
+         INNER JOIN projects p ON p.id = h.project_id
+         WHERE h.id = $1 AND h.project_id = $2 AND p.user_id = $3
+         LIMIT 1`,
+        [params.data.highlightId, params.data.id, user.id],
+      );
+
+      const existing = existingResult.rows[0];
+      if (!existing) {
+        return reply.code(404).send({ error: 'HIGHLIGHT_NOT_FOUND' });
+      }
+
+      const roundTenth = (n: number): number => Math.round(n * 10) / 10;
+      const maxDuration =
+        existing.duration_seconds !== null ? Number(existing.duration_seconds) : Infinity;
+
+      const nextStart =
+        body.data.userStartSec !== undefined
+          ? roundTenth(body.data.userStartSec)
+          : Number(existing.user_start_sec);
+      const nextEnd =
+        body.data.userEndSec !== undefined
+          ? roundTenth(body.data.userEndSec)
+          : Number(existing.user_end_sec);
+
+      if (nextEnd <= nextStart || nextEnd - nextStart < 1) {
+        return reply.code(400).send({
+          error: 'INVALID_TRIM_RANGE',
+          message: 'End time must be at least 1 second after start time.',
+        });
+      }
+
+      if (nextEnd > maxDuration + 0.1) {
+        return reply.code(400).send({
+          error: 'TRIM_OUT_OF_BOUNDS',
+          message: `End time exceeds audio duration (${maxDuration}s).`,
+        });
+      }
+
+      const updatedResult = await pool.query<HighlightRow>(
+        `UPDATE highlights
+         SET title = COALESCE($1, title),
+             user_start_sec = $2,
+             user_end_sec = $3,
+             is_selected = COALESCE($4, is_selected)
+         WHERE id = $5 AND project_id = $6
+         RETURNING *`,
+        [
+          body.data.title ?? null,
+          nextStart,
+          Math.min(nextEnd, maxDuration),
+          body.data.isSelected ?? null,
+          existing.id,
+          existing.project_id,
+        ],
+      );
+
+      return reply.send({ highlight: mapHighlightRow(updatedResult.rows[0]!) });
+    },
+  );
+
+  /**
+   * 8) Delete project and purge associated objects from private storage.
+   */
+  app.delete('/api/projects/:id', { preHandler: requireAuth }, async (request, reply) => {
+    const params = uuidParamSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply.code(400).send({ error: 'INVALID_PROJECT_ID' });
+    }
+
+    const user = request.authUser!;
+    const projectResult = await pool.query<ProjectRow>(
+      `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [params.data.id, user.id],
+    );
+
+    const project = projectResult.rows[0];
+    if (!project) {
+      return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+    }
+
+    const exportsResult = await pool.query<{ storage_key: string | null }>(
+      `SELECT storage_key FROM exports WHERE project_id = $1 AND storage_key IS NOT NULL`,
+      [project.id],
+    );
+
+    const keysToDelete = [
+      project.source_storage_key,
+      project.asr_storage_key ?? '',
+      project.peaks_storage_key ?? '',
+      ...exportsResult.rows.map((r) => r.storage_key ?? ''),
+    ].filter(Boolean);
+
+    await storage.deleteObjects(keysToDelete);
+    await pool.query('DELETE FROM projects WHERE id = $1 AND user_id = $2', [
+      project.id,
+      user.id,
+    ]);
+
+    return reply.code(204).send();
+  });
+}

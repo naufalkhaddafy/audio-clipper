@@ -306,10 +306,12 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
           <label className="mb-1.5 block text-xs font-medium text-zinc-300">
             Bahasa Utama Audio
           </label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
             {(
               [
+                { value: 'auto', label: 'Auto' },
                 { value: 'id', label: 'Indonesia' },
+                { value: 'ar', label: 'Arab' },
                 { value: 'en', label: 'Inggris' },
                 { value: 'mixed', label: 'Campuran' },
               ] as const
@@ -319,7 +321,7 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
                 type="button"
                 disabled={isBusy}
                 onClick={() => setLanguage(opt.value)}
-                className={`rounded-lg border px-3 py-2.5 text-xs font-medium transition ${
+                className={`rounded-lg border px-2 py-2.5 text-xs font-medium transition ${
                   language === opt.value
                     ? 'border-amber-500/70 bg-amber-500/15 text-amber-300'
                     : 'border-studio-border bg-studio-elevated text-zinc-300 hover:border-zinc-500'

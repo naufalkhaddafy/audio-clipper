@@ -1,15 +1,17 @@
 import { openAsBlob } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { TranscriptWord } from '@clipper/shared';
+import { UnrecoverableError } from 'bullmq';
+import type { ProjectLanguage, TranscriptWord } from '@clipper/shared';
 import type { WorkerConfig } from '../../config.js';
 import { splitAudioIntoChunks } from '../../media/ffmpeg.js';
 import type { AsrAdapter, AsrTranscribeInput, AsrTranscribeResult } from './types.js';
 
 // Groq enforces a 25 MB upload limit per transcription request; split conservatively at 24 MB.
 const MAX_GROQ_CHUNK_BYTES = 24 * 1024 * 1024;
-// 20-minute chunks at 64 kbps mono are ~9.6 MB (well under Groq's limit and fast to retry).
-const CHUNK_DURATION_SECONDS = 20 * 60;
+// Also split audio longer than 15 minutes (900s) so per-request duration stays safe.
+const MAX_GROQ_CHUNK_DURATION_SECONDS = 15 * 60;
+const CHUNK_DURATION_SECONDS = 12 * 60;
 
 interface GroqWord {
   word: string;
@@ -31,36 +33,42 @@ interface GroqVerboseResponse {
 }
 
 export class GroqAsrAdapter implements AsrAdapter {
-  readonly providerName = 'groq';
+  readonly providerName: string;
   readonly modelName: string;
   private readonly apiKey: string;
   private readonly baseUrl: string;
 
   constructor(
     config: WorkerConfig,
-    override?: { apiKey: string; baseUrl: string; model: string },
+    override?: { provider?: string; apiKey: string; baseUrl: string; model: string },
   ) {
     const apiKey = override?.apiKey ?? config.GROQ_API_KEY;
     if (!apiKey || apiKey === 'your_groq_api_key_here') {
-      throw new Error('GROQ_API_KEY is missing or still set to the placeholder value.');
+      throw new Error('ASR API key is missing or still set to the placeholder value.');
     }
     this.apiKey = apiKey;
     this.baseUrl = (override?.baseUrl ?? config.GROQ_API_BASE_URL).replace(/\/+$/, '');
     this.modelName = override?.model ?? config.GROQ_ASR_MODEL;
+    this.providerName =
+      override?.provider ??
+      (this.baseUrl.toLowerCase().includes('api.groq.com') ? 'groq' : 'openai-compatible');
   }
 
   async transcribe(input: AsrTranscribeInput): Promise<AsrTranscribeResult> {
     const fileStats = await stat(input.filePath);
+    const shouldChunk =
+      fileStats.size > MAX_GROQ_CHUNK_BYTES ||
+      (input.durationSeconds !== undefined &&
+        input.durationSeconds > MAX_GROQ_CHUNK_DURATION_SECONDS);
 
-    const chunks =
-      fileStats.size > MAX_GROQ_CHUNK_BYTES
-        ? await splitAudioIntoChunks({
-            inputPath: input.filePath,
-            outputDir: path.join(input.tempDir, 'asr-chunks'),
-            format: input.format,
-            chunkDurationSeconds: CHUNK_DURATION_SECONDS,
-          })
-        : [{ filePath: input.filePath, offsetSeconds: 0, durationSeconds: 0 }];
+    const chunks = shouldChunk
+      ? await splitAudioIntoChunks({
+          inputPath: input.filePath,
+          outputDir: path.join(input.tempDir, 'asr-chunks'),
+          format: input.format,
+          chunkDurationSeconds: CHUNK_DURATION_SECONDS,
+        })
+      : [{ filePath: input.filePath, offsetSeconds: 0, durationSeconds: 0 }];
 
     const allWords: TranscriptWord[] = [];
     const textParts: string[] = [];
@@ -146,7 +154,7 @@ export class GroqAsrAdapter implements AsrAdapter {
   private async transcribeSingleFile(
     filePath: string,
     format: 'mp3' | 'ogg',
-    language: 'id' | 'en' | 'mixed',
+    language: ProjectLanguage,
   ): Promise<GroqVerboseResponse> {
     const mimeType = format === 'ogg' ? 'audio/ogg' : 'audio/mpeg';
     const blob = await openAsBlob(filePath, { type: mimeType });
@@ -159,8 +167,9 @@ export class GroqAsrAdapter implements AsrAdapter {
     form.append('timestamp_granularities[]', 'word');
     form.append('timestamp_granularities[]', 'segment');
 
-    // Omit `language` for mixed Indonesian/English audio so Whisper auto-detects code-switching.
-    if (language === 'id' || language === 'en') {
+    // Pass explicit ISO language only for single-language modes.
+    // Omit for 'auto' and 'mixed' so Whisper auto-detects without forcing one language.
+    if (language === 'id' || language === 'en' || language === 'ar') {
       form.append('language', language);
     }
 
@@ -175,8 +184,30 @@ export class GroqAsrAdapter implements AsrAdapter {
 
     if (!response.ok) {
       const errorBody = await response.text().catch(() => '');
+      const lowerBody = errorBody.toLowerCase();
+
+      if (
+        (response.status === 413 || response.status === 429) &&
+        (lowerBody.includes('asph') || lowerBody.includes('seconds of audio per hour'))
+      ) {
+        const limitMatch = /limit\s+(\d+)/i.exec(errorBody);
+        const reqMatch = /requested\s+(\d+)/i.exec(errorBody);
+        const limitMin = limitMatch ? Math.round(Number(limitMatch[1]) / 60) : 30;
+        const reqMin = reqMatch ? Math.round(Number(reqMatch[1]) / 60) : null;
+        const reqInfo = reqMin ? ` (file Anda ~${reqMin} menit)` : '';
+        throw new UnrecoverableError(
+          `Kuota durasi audio per jam (ASPH) Groq Free Tier terlampaui: batas ${limitMin} menit/jam untuk model ${this.modelName}${reqInfo}. Solusi: gunakan audio ≤ ${limitMin} menit, tunggu reset kuota jam, ganti model ke whisper-large-v3 di Pengaturan Kunci AI, atau upgrade akun Groq ke Dev Tier.`,
+        );
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        throw new UnrecoverableError(
+          `API key ASR (${this.providerName}) ditolak (401/403). Periksa kembali API key Anda di Pengaturan Kunci AI.`,
+        );
+      }
+
       throw new Error(
-        `Groq ASR request failed (${response.status} ${response.statusText}): ${errorBody.slice(0, 500)}`,
+        `ASR (${this.providerName}) request failed (${response.status} ${response.statusText}): ${errorBody.slice(0, 500)}`,
       );
     }
 

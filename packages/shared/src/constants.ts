@@ -74,6 +74,63 @@ export const ASR_MODEL_OPTIONS = [
   { id: 'whisper-large-v3', label: 'Whisper Large v3 (Akurasi Maksimal)' },
 ] as const;
 
+export const ASR_PROVIDER_PRESETS = [
+  {
+    id: 'groq',
+    label: 'Groq Whisper',
+    provider: 'groq' as const,
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'whisper-large-v3-turbo',
+    keyPlaceholder: 'gsk_...',
+    keyHintUrl: 'https://console.groq.com/keys',
+    keyHintLabel: 'Ambil key di Groq Console',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI Whisper',
+    provider: 'openai-compatible' as const,
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'whisper-1',
+    keyPlaceholder: 'sk-...',
+    keyHintUrl: 'https://platform.openai.com/api-keys',
+    keyHintLabel: 'Ambil key di OpenAI Platform',
+  },
+  {
+    id: 'speaches',
+    label: 'Speaches / Lokal',
+    provider: 'openai-compatible' as const,
+    baseUrl: 'http://speaches:8000/v1',
+    defaultModel: 'Systran/faster-whisper-small',
+    keyPlaceholder: 'local-no-key (bebas jika tanpa auth)',
+    keyHintUrl: '',
+    keyHintLabel: '',
+  },
+  {
+    id: 'custom',
+    label: 'Custom OpenAI-Compatible',
+    provider: 'openai-compatible' as const,
+    baseUrl: '',
+    defaultModel: '',
+    keyPlaceholder: 'Masukkan API key endpoint kustom...',
+    keyHintUrl: '',
+    keyHintLabel: '',
+  },
+] as const;
+
+export const FASTER_WHISPER_MODELS = [
+  { id: 'small', label: 'Small INT8 (~1–1,5 GB RAM — direkomendasikan CPU 2 GB)' },
+  { id: 'base', label: 'Base INT8 (~400 MB RAM — lebih cepat, akurasi lebih rendah)' },
+  { id: 'medium', label: 'Medium INT8 (~2,5–3+ GB RAM — khusus server RAM besar)' },
+] as const;
+
+export const FASTER_WHISPER_DEFAULTS = {
+  URL: 'http://arabic-asr:8000',
+  MODEL: 'small',
+  LANGUAGE: 'auto' as const,
+  COMPUTE_TYPE: 'int8',
+  TIMEOUT_SECONDS: 3600,
+} as const;
+
 export const LLM_PROVIDER_PRESETS = [
   {
     id: 'gemini',

@@ -32,6 +32,7 @@ export function startAnalyzeWorker(deps: {
         },
         job.data,
         String(job.id ?? job.data.projectId),
+        job.attemptsMade + 1,
       );
 
       console.log(

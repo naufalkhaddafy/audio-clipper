@@ -6,12 +6,17 @@ import type {
   AiProviderTarget,
   AiSettingsDTO,
   AiTestResultDTO,
+  AsrHealthStatusDTO,
+  AsrProviderType,
+  AsrSelectionMode,
   CreateProjectResponseDTO,
   ExportDTO,
+  FasterWhisperLanguage,
   HighlightDTO,
   ProjectDTO,
   ProjectLanguage,
   SessionUserDTO,
+  SystemAsrSettingsDTO,
   UserRole,
 } from '@clipper/shared';
 import type { EditorDataDTO } from './types';
@@ -123,7 +128,8 @@ export async function getAiSettings(): Promise<AiSettingsDTO> {
 }
 
 export async function saveAiSettings(payload: {
-  asr?: { baseUrl?: string; model?: string; apiKey?: string };
+  asrSelection?: AsrSelectionMode;
+  asr?: { provider?: AsrProviderType; baseUrl?: string; model?: string; apiKey?: string };
   llm?: { baseUrl?: string; model?: string; apiKey?: string };
 }): Promise<AiSettingsDTO> {
   const data = await apiFetch<{ settings: AiSettingsDTO }>('/api/settings/ai', {
@@ -245,6 +251,17 @@ export async function confirmProjectUpload(
     },
   );
   return data.project;
+}
+
+export async function reanalyzeProject(
+  projectId: string,
+): Promise<{ project: ProjectDTO; jobId: string; reusedTranscript: boolean }> {
+  return apiFetch<{ project: ProjectDTO; jobId: string; reusedTranscript: boolean }>(
+    `/api/projects/${projectId}/reanalyze`,
+    {
+      method: 'POST',
+    },
+  );
 }
 
 export async function getEditorData(projectId: string): Promise<EditorDataDTO> {
@@ -369,4 +386,53 @@ export async function deleteAdminProject(projectId: string): Promise<void> {
 export async function listAdminExports(): Promise<AdminExportDTO[]> {
   const data = await apiFetch<{ exports: AdminExportDTO[] }>('/api/admin/exports');
   return data.exports;
+}
+
+export async function getAdminAsrSettings(): Promise<{
+  settings: SystemAsrSettingsDTO;
+  health: AsrHealthStatusDTO;
+}> {
+  return apiFetch<{ settings: SystemAsrSettingsDTO; health: AsrHealthStatusDTO }>(
+    '/api/admin/asr-settings',
+  );
+}
+
+export async function saveAdminAsrSettings(payload: {
+  asrDefaultProvider?: AsrSelectionMode;
+  allowSelfHostedAsr?: boolean;
+  fasterWhisperUrl?: string;
+  apiKey?: string;
+  model?: string;
+  language?: FasterWhisperLanguage;
+  computeType?: string;
+  vadEnabled?: boolean;
+}): Promise<{ settings: SystemAsrSettingsDTO; health: AsrHealthStatusDTO }> {
+  return apiFetch<{ settings: SystemAsrSettingsDTO; health: AsrHealthStatusDTO }>(
+    '/api/admin/asr-settings',
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function deleteAdminAsrApiKey(): Promise<SystemAsrSettingsDTO> {
+  const data = await apiFetch<{ settings: SystemAsrSettingsDTO }>(
+    '/api/admin/asr-settings/api-key',
+    { method: 'DELETE' },
+  );
+  return data.settings;
+}
+
+export async function testAdminAsrHealth(
+  fasterWhisperUrl?: string,
+): Promise<AsrHealthStatusDTO> {
+  const data = await apiFetch<{ health: AsrHealthStatusDTO }>(
+    '/api/admin/asr-settings/test',
+    {
+      method: 'POST',
+      body: JSON.stringify(fasterWhisperUrl ? { fasterWhisperUrl } : {}),
+    },
+  );
+  return data.health;
 }

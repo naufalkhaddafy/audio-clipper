@@ -5,9 +5,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ASR_MODEL_OPTIONS,
+  ASR_PROVIDER_PRESETS,
   LLM_PROVIDER_PRESETS,
   type AiSettingsDTO,
   type AiTestResultDTO,
+  type AsrProviderType,
+  type AsrSelectionMode,
   type SessionUserDTO,
 } from '@clipper/shared';
 import {
@@ -41,6 +44,8 @@ export default function AiSettingsPage() {
   const [loading, setLoading] = useState(true);
 
   // ASR Form state
+  const [asrSelection, setAsrSelection] = useState<AsrSelectionMode>('external');
+  const [asrProvider, setAsrProvider] = useState<AsrProviderType>('groq');
   const [asrBaseUrl, setAsrBaseUrl] = useState('https://api.groq.com/openai/v1');
   const [asrModel, setAsrModel] = useState('whisper-large-v3-turbo');
   const [asrApiKey, setAsrApiKey] = useState('');
@@ -64,6 +69,8 @@ export default function AiSettingsPage() {
 
   const syncFromSettings = (dto: AiSettingsDTO) => {
     setSettings(dto);
+    setAsrSelection(dto.asrSelection);
+    setAsrProvider(dto.asr.provider);
     setAsrBaseUrl(dto.asr.baseUrl);
     setAsrModel(dto.asr.model);
     setLlmBaseUrl(dto.llm.baseUrl);
@@ -72,6 +79,8 @@ export default function AiSettingsPage() {
       prev
         ? {
             ...prev,
+            asrSelection: dto.asrSelection,
+            selfHostedAsrAvailable: dto.selfHostedAsr.enabled,
             hasAsrKey: dto.asr.hasKey,
             hasLlmKey: dto.llm.hasKey,
             aiReady: dto.aiReady,
@@ -120,7 +129,9 @@ export default function AiSettingsPage() {
       const payload =
         target === 'asr'
           ? {
+              asrSelection,
               asr: {
+                provider: asrProvider,
                 baseUrl: asrBaseUrl.trim(),
                 model: asrModel.trim(),
                 ...(asrApiKey.trim() ? { apiKey: asrApiKey.trim() } : {}),
@@ -145,7 +156,7 @@ export default function AiSettingsPage() {
       }
       setFeedback({
         type: 'ok',
-        text: `Pengaturan ${target === 'asr' ? 'ASR (Groq)' : 'LLM'} berhasil dienkripsi & disimpan.`,
+        text: `Pengaturan ${target === 'asr' ? 'ASR' : 'LLM'} berhasil dienkripsi & disimpan.`,
       });
     } catch (err) {
       setFeedback({
@@ -231,6 +242,11 @@ export default function AiSettingsPage() {
     }
   };
 
+  const activeAsrPreset =
+    ASR_PROVIDER_PRESETS.find(
+      (p) => p.baseUrl && asrBaseUrl.replace(/\/+$/, '') === p.baseUrl.replace(/\/+$/, ''),
+    ) ?? ASR_PROVIDER_PRESETS[ASR_PROVIDER_PRESETS.length - 1]!;
+
   const activePresetId =
     LLM_PROVIDER_PRESETS.find(
       (p) => p.baseUrl && llmBaseUrl.replace(/\/+$/, '') === p.baseUrl.replace(/\/+$/, ''),
@@ -301,7 +317,7 @@ export default function AiSettingsPage() {
         )}
 
         <div className="space-y-6">
-          {/* Card 1: ASR (Groq Whisper) */}
+          {/* Card 1: ASR (OpenAI-Compatible: Groq, OpenAI, Speaches/Lokal, Custom) */}
           <section className="rounded-2xl border border-studio-border bg-studio-panel p-5 sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-studio-border pb-4">
               <div className="flex items-start gap-3">
@@ -310,10 +326,11 @@ export default function AiSettingsPage() {
                 </div>
                 <div>
                   <h2 className="text-base font-semibold text-zinc-100">
-                    1. ASR — Transkripsi Audio (Groq Whisper)
+                    1. ASR — Transkripsi Audio (OpenAI-Compatible)
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Digunakan untuk transkripsi otomatis dengan word-level timestamps.
+                    Mendukung Groq Whisper, OpenAI Whisper, Speaches/faster-whisper lokal,
+                    atau endpoint kustom <span className="font-mono">/audio/transcriptions</span>.
                   </p>
                 </div>
               </div>
@@ -331,21 +348,141 @@ export default function AiSettingsPage() {
               </div>
             </div>
 
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            {/* Mode selector: External BYOK ASR vs Self-Hosted Faster-Whisper */}
+            <div className="mt-5">
+              <label className="mb-2 block text-xs font-medium text-zinc-300">
+                Pilih Sumber ASR
+              </label>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setAsrSelection('external')}
+                  className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                    asrSelection === 'external'
+                      ? 'border-sky-500/70 bg-sky-500/10 text-sky-100'
+                      : 'border-studio-border bg-studio-elevated/60 text-zinc-300 hover:border-zinc-500'
+                  }`}
+                >
+                  <span className="text-xs font-semibold">External ASR API (BYOK)</span>
+                  <span className="mt-0.5 text-[11px] text-zinc-400">
+                    Groq Whisper, OpenAI, atau endpoint OpenAI-compatible milik sendiri.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!settings.selfHostedAsr.enabled}
+                  onClick={() => setAsrSelection('faster-whisper')}
+                  className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    asrSelection === 'faster-whisper'
+                      ? 'border-emerald-500/70 bg-emerald-500/10 text-emerald-100'
+                      : 'border-studio-border bg-studio-elevated/60 text-zinc-300 hover:border-zinc-500'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">Self-Hosted Faster-Whisper</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        !settings.selfHostedAsr.enabled
+                          ? 'bg-zinc-700 text-zinc-400'
+                          : settings.selfHostedAsr.available
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {!settings.selfHostedAsr.enabled
+                        ? 'Nonaktif'
+                        : settings.selfHostedAsr.available
+                          ? 'Online'
+                          : 'Offline'}
+                    </span>
+                  </div>
+                  <span className="mt-0.5 text-[11px] text-zinc-400">
+                    Tanpa kuota &amp; tanpa API key Groq • model{' '}
+                    <span className="font-mono">{settings.selfHostedAsr.model}</span> (Arab /
+                    Indonesia / Auto).
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {asrSelection === 'faster-whisper' ? (
+              <div className="mt-4 space-y-4 rounded-xl border border-studio-border bg-studio-bg/60 p-4">
+                <p className="text-xs leading-relaxed text-zinc-300">
+                  Mode ini menggunakan server lokal <strong>Faster-Whisper (CPU INT8)</strong>{' '}
+                  yang dikelola administrator. Anda cukup mengisi <strong>API key LLM</strong>{' '}
+                  di kartu 2 di bawah untuk analisis highlight.
+                </p>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400">
+                  <span>
+                    Model: <strong className="font-mono text-zinc-200">{settings.selfHostedAsr.model}</strong>
+                  </span>
+                  <span>•</span>
+                  <span>
+                    Bahasa default:{' '}
+                    <strong className="font-mono text-zinc-200">
+                      {settings.selfHostedAsr.defaultLanguage}
+                    </strong>
+                  </span>
+                  <span>•</span>
+                  <span>
+                    Status:{' '}
+                    <strong
+                      className={
+                        settings.selfHostedAsr.available ? 'text-emerald-300' : 'text-amber-300'
+                      }
+                    >
+                      {settings.selfHostedAsr.available ? 'Siap digunakan' : 'Container belum aktif'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            ) : (
+            <>
+            {/* Quick ASR Presets */}
+            <div className="mt-5">
+              <label className="mb-2 block text-xs font-medium text-zinc-300">
+                Preset Cepat Provider ASR
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {ASR_PROVIDER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setAsrProvider(preset.provider);
+                      if (preset.baseUrl) setAsrBaseUrl(preset.baseUrl);
+                      if (preset.defaultModel) setAsrModel(preset.defaultModel);
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      activeAsrPreset.id === preset.id
+                        ? 'border-sky-500/70 bg-sky-500/15 text-sky-200'
+                        : 'border-studio-border bg-studio-elevated text-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <div className="mb-1.5 flex items-center justify-between">
                   <label className="text-xs font-medium text-zinc-300">
-                    Groq API Key
+                    ASR API Key
                   </label>
-                  <a
-                    href="https://console.groq.com/keys"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[11px] text-amber-400 hover:text-amber-300"
-                  >
-                    Ambil key di Groq Console
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
+                  {activeAsrPreset.keyHintUrl && (
+                    <a
+                      href={activeAsrPreset.keyHintUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-amber-400 hover:text-amber-300"
+                    >
+                      {activeAsrPreset.keyHintLabel}
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                 </div>
                 <div className="relative">
                   <input
@@ -355,7 +492,7 @@ export default function AiSettingsPage() {
                     placeholder={
                       settings.asr.hasKey
                         ? 'Kosongkan untuk mempertahankan key tersimpan'
-                        : 'gsk_...'
+                        : activeAsrPreset.keyPlaceholder
                     }
                     className="w-full rounded-lg border border-studio-border bg-studio-elevated px-3.5 py-2.5 pr-10 font-mono text-xs text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-amber-500/70"
                   />
@@ -363,7 +500,7 @@ export default function AiSettingsPage() {
                     type="button"
                     onClick={() => setShowAsrKey((v) => !v)}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
-                    aria-label="Tampilkan Groq API key"
+                    aria-label="Tampilkan ASR API key"
                   >
                     {showAsrKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -372,29 +509,52 @@ export default function AiSettingsPage() {
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                  Model Whisper
+                  Nama Model ASR
                 </label>
-                <select
+                <input
+                  type="text"
                   value={asrModel}
                   onChange={(e) => setAsrModel(e.target.value)}
-                  className="w-full rounded-lg border border-studio-border bg-studio-elevated px-3 py-2.5 text-xs text-zinc-100 outline-none focus:border-amber-500/70"
-                >
-                  {ASR_MODEL_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="whisper-large-v3-turbo / whisper-1"
+                  className="w-full rounded-lg border border-studio-border bg-studio-elevated px-3.5 py-2.5 font-mono text-xs text-zinc-100 outline-none focus:border-amber-500/70"
+                />
+                {activeAsrPreset.id === 'groq' && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {ASR_MODEL_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAsrModel(opt.id)}
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] transition ${
+                          asrModel === opt.id
+                            ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
+                            : 'border-studio-border bg-studio-bg text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {opt.id}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                  Base URL
+                  Base URL (OpenAI-Compatible)
                 </label>
                 <input
                   type="url"
                   value={asrBaseUrl}
-                  onChange={(e) => setAsrBaseUrl(e.target.value)}
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
+                    setAsrBaseUrl(nextUrl);
+                    setAsrProvider(
+                      nextUrl.toLowerCase().includes('api.groq.com')
+                        ? 'groq'
+                        : 'openai-compatible',
+                    );
+                  }}
+                  placeholder="https://api.openai.com/v1"
                   className="w-full rounded-lg border border-studio-border bg-studio-elevated px-3.5 py-2.5 font-mono text-xs text-zinc-100 outline-none focus:border-amber-500/70"
                 />
               </div>
@@ -416,10 +576,12 @@ export default function AiSettingsPage() {
                 <span>{asrTestResult.message}</span>
               </div>
             )}
+            </>
+            )}
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                {settings.asr.hasKey && (
+                {asrSelection === 'external' && settings.asr.hasKey && (
                   <button
                     type="button"
                     disabled={deleting === 'asr'}
@@ -433,19 +595,21 @@ export default function AiSettingsPage() {
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={testing === 'asr'}
-                  onClick={() => void handleTest('asr')}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
-                >
-                  {testing === 'asr' ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Wifi className="h-3.5 w-3.5" />
-                  )}
-                  Tes Koneksi
-                </button>
+                {asrSelection === 'external' && (
+                  <button
+                    type="button"
+                    disabled={testing === 'asr'}
+                    onClick={() => void handleTest('asr')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
+                  >
+                    {testing === 'asr' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Wifi className="h-3.5 w-3.5" />
+                    )}
+                    Tes Koneksi
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={saving === 'asr'}
@@ -457,7 +621,7 @@ export default function AiSettingsPage() {
                   ) : (
                     <Save className="h-3.5 w-3.5" />
                   )}
-                  Simpan ASR
+                  {asrSelection === 'faster-whisper' ? 'Simpan Pilihan ASR' : 'Simpan ASR'}
                 </button>
               </div>
             </div>

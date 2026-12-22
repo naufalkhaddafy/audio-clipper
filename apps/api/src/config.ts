@@ -35,6 +35,13 @@ const envSchema = z.object({
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(MEDIA_LIMITS.MAX_UPLOAD_BYTES),
   MAX_DURATION_SECONDS: z.coerce.number().int().positive().default(MEDIA_LIMITS.MAX_DURATION_SECONDS),
   RETENTION_DAYS: z.coerce.number().int().positive().default(MEDIA_LIMITS.DEFAULT_RETENTION_DAYS),
+
+  FASTER_WHISPER_URL: z.string().url().default('http://arabic-asr:8000'),
+  FASTER_WHISPER_API_KEY: z.string().default(''),
+  FASTER_WHISPER_LANGUAGE: z.enum(['auto', 'ar', 'id']).default('auto'),
+  FASTER_WHISPER_MODEL: z.string().min(1).default('small'),
+  FASTER_WHISPER_COMPUTE_TYPE: z.string().min(1).default('int8'),
+  FASTER_WHISPER_TIMEOUT: z.coerce.number().int().min(30).max(14400).default(3600),
 });
 
 export type AppConfig = Omit<z.infer<typeof envSchema>, 'S3_PUBLIC_ENDPOINT' | 'CORS_ALLOWED_ORIGINS'> & {

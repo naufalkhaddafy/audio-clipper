@@ -9,6 +9,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerAiSettingsRoutes } from './routes/ai-settings.js';
 import { registerAdminRoutes } from './routes/admin.js';
+import { registerAdminAsrRoutes } from './routes/admin-asr.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerExportRoutes } from './routes/exports.js';
 
@@ -73,6 +74,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerAuthRoutes(app, { pool, config });
   registerAiSettingsRoutes(app, { pool, config });
   registerAdminRoutes(app, { pool, config, redis, storage });
+  registerAdminAsrRoutes(app, { pool, config });
   registerProjectRoutes(app, { pool, config, redis, storage });
   registerExportRoutes(app, { pool, config, redis, storage });
 

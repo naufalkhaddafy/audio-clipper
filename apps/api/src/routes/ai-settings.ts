@@ -1,10 +1,17 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { AiSettingsDTO, AiTestResultDTO } from '@clipper/shared';
+import type {
+  AiSettingsDTO,
+  AiTestResultDTO,
+  AsrSelectionMode,
+  FasterWhisperLanguage,
+  SelfHostedAsrPublicInfoDTO,
+} from '@clipper/shared';
 import type { DbPool } from '../db.js';
 import type { AppConfig } from '../config.js';
 import { createRequireAuth } from '../plugins/auth.js';
 import { decryptSecret, encryptSecret, maskApiKey } from '../utils/crypto.js';
+import { checkFasterWhisperHealth } from './admin-asr.js';
 
 const DEFAULT_ASR_BASE_URL = 'https://api.groq.com/openai/v1';
 const DEFAULT_ASR_MODEL = 'whisper-large-v3-turbo';
@@ -13,6 +20,7 @@ const DEFAULT_LLM_MODEL = 'gemini-2.5-flash';
 
 interface AiSettingsRow {
   user_id: string;
+  asr_selection: string;
   asr_provider: string;
   asr_base_url: string;
   asr_model: string;
@@ -29,10 +37,12 @@ interface AiSettingsRow {
 }
 
 const saveSettingsSchema = z.object({
+  asrSelection: z.enum(['external', 'faster-whisper']).optional(),
   asr: z
     .object({
+      provider: z.enum(['groq', 'openai-compatible', 'faster-whisper']).optional(),
       baseUrl: z.string().trim().url('URL Base ASR tidak valid.').optional(),
-      model: z.string().trim().min(1, 'Nama model ASR wajib diisi.').max(120).optional(),
+      model: z.string().trim().min(1, 'Nama model ASR wajib diisi.').max(160).optional(),
       apiKey: z.string().trim().max(400).optional(),
     })
     .optional(),
@@ -45,6 +55,12 @@ const saveSettingsSchema = z.object({
     .optional(),
 });
 
+function inferAsrProvider(baseUrl: string, explicit?: string): 'groq' | 'openai-compatible' {
+  if (explicit === 'openai-compatible') return 'openai-compatible';
+  if (explicit === 'groq') return 'groq';
+  return baseUrl.toLowerCase().includes('api.groq.com') ? 'groq' : 'openai-compatible';
+}
+
 const testSettingsSchema = z.object({
   target: z.enum(['asr', 'llm']),
   baseUrl: z.string().trim().url('URL Base tidak valid.').optional(),
@@ -56,14 +72,73 @@ const targetParamSchema = z.object({
   target: z.enum(['asr', 'llm']),
 });
 
-function mapSettingsRow(row: AiSettingsRow | undefined): AiSettingsDTO {
+async function getSelfHostedAsrPublicInfo(
+  pool: DbPool,
+  config: AppConfig,
+): Promise<SelfHostedAsrPublicInfoDTO> {
+  const sysRes = await pool.query<{
+    allow_self_hosted_asr: boolean;
+    faster_whisper_url: string;
+    faster_whisper_model: string;
+    faster_whisper_language: string;
+  }>(
+    `SELECT
+       allow_self_hosted_asr,
+       faster_whisper_url,
+       faster_whisper_model,
+       faster_whisper_language
+     FROM system_ai_settings
+     WHERE id = 1
+     LIMIT 1`,
+  );
+
+  const row = sysRes.rows[0];
+  const enabled = row?.allow_self_hosted_asr ?? false;
+  const model = row?.faster_whisper_model ?? config.FASTER_WHISPER_MODEL;
+  const defaultLanguage: FasterWhisperLanguage =
+    row?.faster_whisper_language === 'ar' || row?.faster_whisper_language === 'id'
+      ? row.faster_whisper_language
+      : 'auto';
+
+  if (!enabled) {
+    return { enabled: false, available: false, model, defaultLanguage };
+  }
+
+  const health = await checkFasterWhisperHealth(
+    row?.faster_whisper_url ?? config.FASTER_WHISPER_URL,
+    2_500,
+  );
+  return {
+    enabled: true,
+    available: health.ok,
+    model,
+    defaultLanguage,
+  };
+}
+
+function mapSettingsRow(
+  row: AiSettingsRow | undefined,
+  selfHostedAsr: SelfHostedAsrPublicInfoDTO,
+): AiSettingsDTO {
   const hasAsrKey = Boolean(row?.asr_api_key_enc);
   const hasLlmKey = Boolean(row?.llm_api_key_enc);
+  const asrSelection: AsrSelectionMode =
+    row?.asr_selection === 'faster-whisper' ? 'faster-whisper' : 'external';
+  const asrBaseUrl = row?.asr_base_url ?? DEFAULT_ASR_BASE_URL;
+  const asrProvider: 'groq' | 'openai-compatible' =
+    row?.asr_provider === 'openai-compatible'
+      ? 'openai-compatible'
+      : inferAsrProvider(asrBaseUrl, row?.asr_provider === 'groq' ? 'groq' : undefined);
+
+  const asrReady =
+    asrSelection === 'faster-whisper' ? selfHostedAsr.enabled : hasAsrKey;
 
   return {
+    asrSelection,
+    selfHostedAsr,
     asr: {
-      provider: 'groq',
-      baseUrl: row?.asr_base_url ?? DEFAULT_ASR_BASE_URL,
+      provider: asrProvider,
+      baseUrl: asrBaseUrl,
       model: row?.asr_model ?? DEFAULT_ASR_MODEL,
       hasKey: hasAsrKey,
       keyHint: hasAsrKey ? (row?.asr_key_hint ?? '••••') : null,
@@ -77,7 +152,7 @@ function mapSettingsRow(row: AiSettingsRow | undefined): AiSettingsDTO {
       keyHint: hasLlmKey ? (row?.llm_key_hint ?? '••••') : null,
       verifiedAt: row?.llm_verified_at ? row.llm_verified_at.toISOString() : null,
     },
-    aiReady: hasAsrKey && hasLlmKey,
+    aiReady: hasLlmKey && asrReady,
     updatedAt: row?.updated_at ? row.updated_at.toISOString() : null,
   };
 }
@@ -177,13 +252,16 @@ export function registerAiSettingsRoutes(
    */
   app.get('/api/settings/ai', { preHandler: requireAuth }, async (request, reply) => {
     const user = request.authUser!;
-    const result = await pool.query<AiSettingsRow>(
-      `SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
-      [user.id],
-    );
+    const [result, selfHostedAsr] = await Promise.all([
+      pool.query<AiSettingsRow>(
+        `SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
+        [user.id],
+      ),
+      getSelfHostedAsrPublicInfo(pool, config),
+    ]);
 
     return reply.send({
-      settings: mapSettingsRow(result.rows[0]),
+      settings: mapSettingsRow(result.rows[0], selfHostedAsr),
     });
   });
 
@@ -208,8 +286,22 @@ export function registerAiSettingsRoutes(
       [user.id],
     );
     const existing = existingResult.rows[0];
+    const selfHostedAsr = await getSelfHostedAsrPublicInfo(pool, config);
+
+    const requestedSelection = parsed.data.asrSelection;
+    if (requestedSelection === 'faster-whisper' && !selfHostedAsr.enabled) {
+      return reply.code(403).send({
+        error: 'SELF_HOSTED_ASR_DISABLED',
+        message: 'Self-Hosted Faster-Whisper sedang dinonaktifkan oleh administrator.',
+      });
+    }
+
+    const nextAsrSelection: AsrSelectionMode =
+      requestedSelection ??
+      (existing?.asr_selection === 'faster-whisper' ? 'faster-whisper' : 'external');
 
     const nextAsrBaseUrl = parsed.data.asr?.baseUrl ?? existing?.asr_base_url ?? DEFAULT_ASR_BASE_URL;
+    const nextAsrProvider = inferAsrProvider(nextAsrBaseUrl, parsed.data.asr?.provider);
     const nextAsrModel = parsed.data.asr?.model ?? existing?.asr_model ?? DEFAULT_ASR_MODEL;
     const rawAsrKey = parsed.data.asr?.apiKey?.trim() ?? '';
 
@@ -250,6 +342,7 @@ export function registerAiSettingsRoutes(
     const upsertResult = await pool.query<AiSettingsRow>(
       `INSERT INTO user_ai_settings (
          user_id,
+         asr_selection,
          asr_provider,
          asr_base_url,
          asr_model,
@@ -263,8 +356,10 @@ export function registerAiSettingsRoutes(
          llm_key_hint,
          llm_verified_at
        )
-       VALUES ($1, 'groq', $2, $3, $4, $5, $6, 'openai-compatible', $7, $8, $9, $10, $11)
+       VALUES ($1, $13, $12, $2, $3, $4, $5, $6, 'openai-compatible', $7, $8, $9, $10, $11)
        ON CONFLICT (user_id) DO UPDATE SET
+         asr_selection = EXCLUDED.asr_selection,
+         asr_provider = EXCLUDED.asr_provider,
          asr_base_url = EXCLUDED.asr_base_url,
          asr_model = EXCLUDED.asr_model,
          asr_api_key_enc = EXCLUDED.asr_api_key_enc,
@@ -288,11 +383,13 @@ export function registerAiSettingsRoutes(
         nextLlmKeyEnc,
         nextLlmHint,
         nextLlmVerified,
+        nextAsrProvider,
+        nextAsrSelection,
       ],
     );
 
     return reply.send({
-      settings: mapSettingsRow(upsertResult.rows[0]),
+      settings: mapSettingsRow(upsertResult.rows[0], selfHostedAsr),
     });
   });
 
@@ -311,18 +408,21 @@ export function registerAiSettingsRoutes(
       const user = request.authUser!;
       const columnPrefix = params.data.target === 'asr' ? 'asr' : 'llm';
 
-      const result = await pool.query<AiSettingsRow>(
-        `UPDATE user_ai_settings
-         SET ${columnPrefix}_api_key_enc = NULL,
-             ${columnPrefix}_key_hint = NULL,
-             ${columnPrefix}_verified_at = NULL
-         WHERE user_id = $1
-         RETURNING *`,
-        [user.id],
-      );
+      const [result, selfHostedAsr] = await Promise.all([
+        pool.query<AiSettingsRow>(
+          `UPDATE user_ai_settings
+           SET ${columnPrefix}_api_key_enc = NULL,
+               ${columnPrefix}_key_hint = NULL,
+               ${columnPrefix}_verified_at = NULL
+           WHERE user_id = $1
+           RETURNING *`,
+          [user.id],
+        ),
+        getSelfHostedAsrPublicInfo(pool, config),
+      ]);
 
       return reply.send({
-        settings: mapSettingsRow(result.rows[0]),
+        settings: mapSettingsRow(result.rows[0], selfHostedAsr),
       });
     },
   );
@@ -372,7 +472,7 @@ export function registerAiSettingsRoutes(
         if (!storedEnc) {
           return reply.code(400).send({
             error: 'API_KEY_MISSING',
-            message: `Masukkan API key ${isAsr ? 'ASR (Groq)' : 'LLM'} terlebih dahulu untuk diuji.`,
+            message: `Masukkan API key ${isAsr ? 'ASR' : 'LLM'} terlebih dahulu untuk diuji.`,
           });
         }
         apiKeyToTest = decryptSecret(storedEnc, config.BYOK_ENCRYPTION_KEY);

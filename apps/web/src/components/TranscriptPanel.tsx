@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import type { TranscriptSegment, TranscriptWord } from '@clipper/shared';
+import { AlertTriangle } from 'lucide-react';
+import { containsArabic, getSegmentDirection } from '@/lib/bidi';
 import { formatTimecode } from '@/lib/format';
 
 interface TranscriptPanelProps {
@@ -103,6 +105,8 @@ export function TranscriptPanel({
 
           const segmentInRegion =
             segment.end >= regionStart && segment.start <= regionEnd;
+          const segmentDir = getSegmentDirection(segment.text, segment.language);
+          const isRtl = segmentDir === 'rtl';
 
           return (
             <div
@@ -110,20 +114,42 @@ export function TranscriptPanel({
               className={`rounded-xl border px-3 py-2.5 transition ${
                 segmentInRegion
                   ? 'border-amber-500/30 bg-amber-500/5'
-                  : 'border-transparent hover:border-studio-border/60 hover:bg-studio-elevated/30'
+                  : segment.needsReview
+                    ? 'border-amber-500/20 bg-amber-500/[0.03]'
+                    : 'border-transparent hover:border-studio-border/60 hover:bg-studio-elevated/30'
               }`}
             >
-              <div className="mb-1 flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+              <div className="mb-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-500">
                 <span className="rounded bg-studio-elevated px-1.5 py-0.5 text-zinc-400">
                   {segment.id}
                 </span>
                 <span>{formatTimecode(segment.start)}</span>
+                {segment.language && (
+                  <span className="rounded bg-studio-elevated px-1.5 py-0.5 uppercase text-zinc-400">
+                    {segment.language}
+                  </span>
+                )}
+                {segment.needsReview && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-300"
+                    title="Confidence transkripsi segmen ini rendah; silakan periksa ulang audio aslinya."
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                    Perlu Tinjau
+                  </span>
+                )}
               </div>
-              <p className="flex flex-wrap gap-x-1 gap-y-0.5 text-sm leading-relaxed">
+              <p
+                dir={segmentDir}
+                className={`flex flex-wrap gap-x-1 gap-y-1 text-sm leading-relaxed ${
+                  isRtl ? 'text-right font-normal tracking-normal' : 'text-left'
+                }`}
+              >
                 {segmentWords.map((word) => {
                   const isPlayingWord = word.index === activeWordIdx;
                   const isInsideRegion =
                     word.end >= regionStart && word.start <= regionEnd;
+                  const wordIsArabic = containsArabic(word.word);
 
                   return (
                     <button
@@ -132,15 +158,15 @@ export function TranscriptPanel({
                       type="button"
                       onClick={() => onSeekToWord(word)}
                       title={`${formatTimecode(word.start)} – ${formatTimecode(word.end)}`}
-                      className={`rounded px-0.5 text-left transition ${
+                      className={`rounded px-0.5 transition ${
                         isPlayingWord
                           ? 'bg-emerald-400 font-semibold text-zinc-950'
                           : isInsideRegion
                             ? 'bg-amber-500/20 text-amber-100 hover:bg-amber-500/35'
                             : 'text-zinc-300 hover:bg-studio-elevated hover:text-zinc-50'
-                      }`}
+                      } ${wordIsArabic ? 'text-[15px] leading-loose' : ''}`}
                     >
-                      {word.word}
+                      <bdi>{word.word}</bdi>
                     </button>
                   );
                 })}

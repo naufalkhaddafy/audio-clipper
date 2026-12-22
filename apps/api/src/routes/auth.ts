@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { SessionUserDTO, UserRole } from '@clipper/shared';
+import type { AsrSelectionMode, SessionUserDTO, UserRole } from '@clipper/shared';
 import type { DbPool } from '../db.js';
 import type { AppConfig } from '../config.js';
 import {
@@ -116,8 +116,10 @@ export function registerAuthRoutes(
       displayName: userRow.display_name,
       role: 'user',
       isGuest: false,
+      asrSelection: 'external',
       hasAsrKey: false,
       hasLlmKey: false,
+      selfHostedAsrAvailable: true,
       aiReady: false,
       createdAt: userRow.created_at.toISOString(),
     };
@@ -148,8 +150,10 @@ export function registerAuthRoutes(
       password_hash: string | null;
       role: UserRole;
       is_guest: boolean;
+      asr_selection: string | null;
       has_asr_key: boolean;
       has_llm_key: boolean;
+      self_hosted_asr_available: boolean;
       created_at: Date;
     }>(
       `SELECT
@@ -159,11 +163,14 @@ export function registerAuthRoutes(
          u.password_hash,
          u.role,
          u.is_guest,
+         a.asr_selection,
          COALESCE(a.asr_api_key_enc IS NOT NULL AND a.asr_api_key_enc <> '', FALSE) AS has_asr_key,
          COALESCE(a.llm_api_key_enc IS NOT NULL AND a.llm_api_key_enc <> '', FALSE) AS has_llm_key,
+         COALESCE(sys.allow_self_hosted_asr, FALSE) AS self_hosted_asr_available,
          u.created_at
        FROM users u
        LEFT JOIN user_ai_settings a ON a.user_id = u.id
+       LEFT JOIN system_ai_settings sys ON sys.id = 1
        WHERE LOWER(u.email) = $1
          AND u.is_guest = FALSE
        LIMIT 1`,
@@ -194,15 +201,24 @@ export function registerAuthRoutes(
 
     setSessionCookie(reply, rawToken, config);
 
+    const asrSelection: AsrSelectionMode =
+      row.asr_selection === 'faster-whisper' ? 'faster-whisper' : 'external';
+    const asrReady =
+      asrSelection === 'faster-whisper'
+        ? row.self_hosted_asr_available
+        : row.has_asr_key;
+
     const user: SessionUserDTO = {
       id: row.id,
       email: row.email,
       displayName: row.display_name,
       role: row.role,
       isGuest: false,
+      asrSelection,
       hasAsrKey: row.has_asr_key,
       hasLlmKey: row.has_llm_key,
-      aiReady: row.has_asr_key && row.has_llm_key,
+      selfHostedAsrAvailable: row.self_hosted_asr_available,
+      aiReady: row.has_llm_key && asrReady,
       createdAt: row.created_at.toISOString(),
     };
 

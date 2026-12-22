@@ -49,6 +49,44 @@ MVP aplikasi web untuk mengunggah rekaman audio panjang (podcast, kajian, webina
 
 ---
 
+## Self-Hosted Faster-Whisper ASR (Opsional — Arab, Indonesia & Campuran)
+
+Aplikasi mendukung 2 sumber ASR berdampingan tanpa saling menggantikan:
+1. **External ASR API (BYOK):** Groq Whisper, OpenAI Whisper, atau endpoint OpenAI-compatible kustom.
+2. **Self-Hosted Faster-Whisper (`arabic-asr`):** Python 3.11 + CTranslate2 (`small` INT8, **2 CPU core, 2 GB RAM**, `beam_size=3`, jaringan internal Docker saja, volume model persisten).
+
+### Menjalankan & Menghentikan Container Opsional
+```bash
+# Menyalakan service Faster-Whisper (profile opsional)
+docker compose --profile asr-local up -d --build arabic-asr
+
+# Cek log & status health
+docker compose --profile asr-local logs -f arabic-asr
+
+# Menghentikan tanpa memengaruhi aplikasi utama / External ASR
+docker compose --profile asr-local stop arabic-asr
+```
+
+### Variabel Environment Utama
+| Variabel | Default | Keterangan |
+| :--- | :--- | :--- |
+| `ASR_PROVIDER` | `external` | `external` \| `faster-whisper` |
+| `FASTER_WHISPER_URL` | `http://arabic-asr:8000` | URL internal Docker (tidak diekspos ke publik) |
+| `FASTER_WHISPER_API_KEY` | *(kosong)* | Opsional; jika diisi wajib dikirim sebagai Bearer token |
+| `FASTER_WHISPER_LANGUAGE` | `auto` | `auto` \| `ar` \| `id` (`task="transcribe"`, tidak menerjemahkan) |
+| `FASTER_WHISPER_MODEL` | `small` | `small` (rekomendasi RAM 2 GB) \| `base` \| `medium` |
+| `FASTER_WHISPER_COMPUTE_TYPE` | `int8` | Inferensi CPU hemat RAM |
+| `FASTER_WHISPER_TIMEOUT` | `3600` | Timeout transkripsi dalam detik |
+
+### Konfigurasi & Troubleshooting
+- **Admin:** Buka `/admin` → tab **ASR Self-Hosted** untuk mengatur endpoint, model, bahasa default, VAD, toggle izin user, dan tombol **Tes Health**.
+- **User:** Buka `/settings/ai` → pilih **External ASR API (BYOK)** atau **Self-Hosted Faster-Whisper** (API key LLM tetap wajib).
+- **Audio Arab & Campuran:** Mode `auto` menghindari penguncian 1 bahasa; `condition_on_previous_text=False` mengurangi halusinasi saat *code-switching*. Teks Arab dirender **RTL per segmen** dan segmen ber-confidence rendah ditandai **Perlu Tinjau** tanpa diubah otomatis.
+- **Jika VAD memotong bacaan lembut/tajwid:** matikan **Aktifkan Filter VAD** di `/admin` → tab **ASR Self-Hosted**.
+- **Jika container OOM di RAM 8 GB:** pastikan `FASTER_WHISPER_MODEL=small` (atau turunkan ke `base`), jangan naikkan ke `medium` di RAM 2 GB.
+
+---
+
 ## Retensi File Otomatis (Default 7 Hari)
 
 MinIO dikonfigurasi dengan *lifecycle expiration rule* (`infra/minio/init.sh`). Untuk membersihkan objek S3 sekaligus menandai status `EXPIRED` di PostgreSQL dan menghapus sesi kedaluwarsa, jalankan via cron harian:

@@ -121,6 +121,12 @@ services:
       ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Administrator}
       DATABASE_URL: postgresql://${POSTGRES_USER:-clipper}:${POSTGRES_PASSWORD:-clipper_dev_password}@postgres:5432/${POSTGRES_DB:-audio_clipper}
       REDIS_URL: redis://redis:6379
+      FASTER_WHISPER_URL: ${FASTER_WHISPER_URL:-http://arabic-asr:8000}
+      FASTER_WHISPER_API_KEY: ${FASTER_WHISPER_API_KEY:-}
+      FASTER_WHISPER_LANGUAGE: ${FASTER_WHISPER_LANGUAGE:-auto}
+      FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-small}
+      FASTER_WHISPER_COMPUTE_TYPE: ${FASTER_WHISPER_COMPUTE_TYPE:-int8}
+      FASTER_WHISPER_TIMEOUT: ${FASTER_WHISPER_TIMEOUT:-3600}
       S3_ENDPOINT: http://minio:9000
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
       S3_BUCKET: ${S3_BUCKET:-audio-clipper}
@@ -161,6 +167,12 @@ services:
       BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-dev-byok-encryption-key-change-in-production}
       DATABASE_URL: postgresql://${POSTGRES_USER:-clipper}:${POSTGRES_PASSWORD:-clipper_dev_password}@postgres:5432/${POSTGRES_DB:-audio_clipper}
       REDIS_URL: redis://redis:6379
+      FASTER_WHISPER_URL: ${FASTER_WHISPER_URL:-http://arabic-asr:8000}
+      FASTER_WHISPER_API_KEY: ${FASTER_WHISPER_API_KEY:-}
+      FASTER_WHISPER_LANGUAGE: ${FASTER_WHISPER_LANGUAGE:-auto}
+      FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-small}
+      FASTER_WHISPER_COMPUTE_TYPE: ${FASTER_WHISPER_COMPUTE_TYPE:-int8}
+      FASTER_WHISPER_TIMEOUT: ${FASTER_WHISPER_TIMEOUT:-3600}
       S3_ENDPOINT: http://minio:9000
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
       S3_BUCKET: ${S3_BUCKET:-audio-clipper}
@@ -203,11 +215,46 @@ services:
     networks:
       - clipper-net
 
+  # ----------------------------------------------------------------------------
+  # Optional Self-Hosted Faster-Whisper ASR Service (CPU-only, INT8, 2 GB RAM)
+  # Internal Docker network only — not exposed publicly by default.
+  # Start with: docker compose --profile asr-local up -d arabic-asr
+  # ----------------------------------------------------------------------------
+  arabic-asr:
+    profiles: ["asr-local"]
+    build:
+      context: .
+      dockerfile: services/arabic-asr/Dockerfile
+    container_name: clipper-arabic-asr
+    restart: unless-stopped
+    environment:
+      FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-small}
+      FASTER_WHISPER_COMPUTE_TYPE: ${FASTER_WHISPER_COMPUTE_TYPE:-int8}
+      FASTER_WHISPER_LANGUAGE: ${FASTER_WHISPER_LANGUAGE:-auto}
+      FASTER_WHISPER_BEAM_SIZE: ${FASTER_WHISPER_BEAM_SIZE:-1}
+      FASTER_WHISPER_CPU_THREADS: ${FASTER_WHISPER_CPU_THREADS:-3}
+      FASTER_WHISPER_TEMPERATURE: ${FASTER_WHISPER_TEMPERATURE:-0.0}
+      FASTER_WHISPER_API_KEY: ${FASTER_WHISPER_API_KEY:-}
+      HF_HOME: /models/huggingface
+    volumes:
+      - faster_whisper_models:/models/huggingface
+    cpus: "3.0"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - clipper-net
+
 volumes:
   postgres_data:
   redis_data:
   minio_data:
   worker_tmp:
+  faster_whisper_models:
 
 networks:
   clipper-net:

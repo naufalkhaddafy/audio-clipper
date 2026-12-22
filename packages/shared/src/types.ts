@@ -2,7 +2,9 @@
 // Shared domain types matching the PostgreSQL schema and SSE contracts
 // ============================================================================
 
-export type ProjectLanguage = 'id' | 'en' | 'mixed';
+export type ProjectLanguage = 'id' | 'en' | 'ar' | 'auto' | 'mixed';
+export type FasterWhisperLanguage = 'auto' | 'ar' | 'id';
+export type AsrSelectionMode = 'external' | 'faster-whisper';
 
 export type ProjectStatus =
   | 'UPLOADING'
@@ -37,6 +39,14 @@ export interface TranscriptSegment {
   end: number;
   startWordIdx: number;
   endWordIdx: number;
+  /** Optional reliable segment-level language emitted by provider (never fabricated). */
+  language?: string;
+  /** Optional average log probability from Whisper segment metadata. */
+  avgLogprob?: number;
+  /** Optional no-speech probability from Whisper segment metadata. */
+  noSpeechProb?: number;
+  /** True when transcription confidence is uncertain and needs human review. */
+  needsReview?: boolean;
 }
 
 export interface SilenceInterval {
@@ -60,6 +70,8 @@ export interface LlmHighlightCandidate {
 export interface AnalyzeJobPayload {
   projectId: string;
   userId: string;
+  /** Skip preprocessing and ASR when a saved transcript already exists in PostgreSQL. */
+  reuseTranscript?: boolean;
 }
 
 export interface ExportJobPayload {
@@ -95,8 +107,10 @@ export interface SessionUserDTO {
   displayName: string | null;
   role: UserRole;
   isGuest: boolean;
+  asrSelection: AsrSelectionMode;
   hasAsrKey: boolean;
   hasLlmKey: boolean;
+  selfHostedAsrAvailable: boolean;
   aiReady: boolean;
   createdAt: string;
 }
@@ -179,10 +193,52 @@ export interface AdminExportDTO {
 }
 
 export type AiProviderTarget = 'asr' | 'llm';
+export type AsrProviderType = 'groq' | 'openai-compatible' | 'faster-whisper';
+
+export interface SelfHostedAsrPublicInfoDTO {
+  enabled: boolean;
+  available: boolean;
+  model: string;
+  defaultLanguage: FasterWhisperLanguage;
+}
+
+export interface SystemAsrSettingsDTO {
+  asrDefaultProvider: AsrSelectionMode;
+  allowSelfHostedAsr: boolean;
+  fasterWhisperUrl: string;
+  hasApiKey: boolean;
+  apiKeyHint: string | null;
+  model: string;
+  language: FasterWhisperLanguage;
+  computeType: string;
+  vadEnabled: boolean;
+  verifiedAt: string | null;
+  updatedAt: string;
+}
+
+export interface AsrHealthStatusDTO {
+  ok: boolean;
+  provider: 'faster-whisper';
+  status: string;
+  model?: string;
+  computeType?: string;
+  device?: string;
+  latencyMs: number;
+  message: string;
+}
+
+export interface AsrProviderSnapshot {
+  selection: AsrSelectionMode;
+  provider: AsrProviderType;
+  model: string;
+  languageMode: ProjectLanguage;
+}
 
 export interface AiSettingsDTO {
+  asrSelection: AsrSelectionMode;
+  selfHostedAsr: SelfHostedAsrPublicInfoDTO;
   asr: {
-    provider: 'groq';
+    provider: AsrProviderType;
     baseUrl: string;
     model: string;
     hasKey: boolean;
@@ -226,6 +282,7 @@ export interface ProjectDTO {
   errorMessage: string | null;
   expiresAt: string;
   processedAt: string | null;
+  hasTranscript?: boolean;
   createdAt: string;
   updatedAt: string;
 }

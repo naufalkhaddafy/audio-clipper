@@ -1,19 +1,25 @@
 import type { WorkerConfig } from '../../config.js';
-import { GroqAsrAdapter } from './groq.js';
-import type { AsrAdapter } from './types.js';
+import { ExternalASRProvider, type ExternalAsrOverride } from './external.js';
+import { FasterWhisperProvider, type FasterWhisperOverride } from './faster-whisper.js';
+import { ASRProviderManager, type AsrSelectionConfig } from './manager.js';
+import type { ASRProviderInterface } from './types.js';
 
-export type { AsrAdapter, AsrTranscribeInput, AsrTranscribeResult } from './types.js';
+export type {
+  ASRProviderInterface,
+  AsrAdapter,
+  AsrSegmentMetadata,
+  AsrTranscribeInput,
+  AsrTranscribeResult,
+} from './types.js';
+export { ExternalASRProvider, FasterWhisperProvider, ASRProviderManager };
+export type { ExternalAsrOverride, FasterWhisperOverride, AsrSelectionConfig };
 
 export function createAsrAdapter(
   config: WorkerConfig,
-  override?: { apiKey: string; baseUrl: string; model: string },
-): AsrAdapter {
-  switch (config.ASR_PROVIDER) {
-    case 'groq':
-      return new GroqAsrAdapter(config, override);
-    default: {
-      const exhaustive: never = config.ASR_PROVIDER;
-      throw new Error(`Unsupported ASR_PROVIDER: ${String(exhaustive)}`);
-    }
+  override?: ExternalAsrOverride,
+): ASRProviderInterface {
+  if (config.ASR_PROVIDER === 'faster-whisper' && !override) {
+    return new FasterWhisperProvider(config);
   }
+  return new ExternalASRProvider(config, override);
 }

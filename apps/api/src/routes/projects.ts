@@ -8,6 +8,7 @@ import {
   MEDIA_LIMITS,
   QUEUE_NAMES,
   STORAGE_KEYS,
+  type AsrProviderSnapshot,
   type CreateProjectResponseDTO,
   type HighlightDTO,
   type ProjectDTO,
@@ -44,6 +45,7 @@ interface ProjectRow {
   waveform_metadata: Record<string, unknown>;
   expires_at: Date;
   processed_at: Date | null;
+  has_transcript?: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -87,6 +89,7 @@ function mapProjectRow(row: ProjectRow): ProjectDTO {
     errorMessage: row.error_message,
     expiresAt: row.expires_at.toISOString(),
     processedAt: row.processed_at ? row.processed_at.toISOString() : null,
+    hasTranscript: row.has_transcript,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -136,7 +139,7 @@ const createProjectSchema = (config: AppConfig) =>
         .positive()
         .max(config.MAX_DURATION_SECONDS)
         .optional(),
-      language: z.enum(['id', 'en', 'mixed']).default('id'),
+      language: z.enum(['id', 'en', 'ar', 'auto', 'mixed']).default('auto'),
       targetClipMinSec: z
         .number()
         .int()
@@ -227,12 +230,14 @@ export function registerProjectRoutes(
 
     const user = request.authUser!;
 
-    // Strict BYOK enforcement: both ASR and LLM keys must be configured per user.
+    // Enforce ASR + LLM readiness based on the user's selected ASR source.
     if (!user.aiReady) {
       return reply.code(422).send({
         error: 'AI_KEY_REQUIRED',
         message:
-          'Harap lengkapi API key ASR (Groq) dan LLM di halaman Pengaturan Kunci AI sebelum mengunggah audio.',
+          user.asrSelection === 'faster-whisper'
+            ? 'Harap lengkapi API key LLM BYOK (dan pastikan Self-Hosted Faster-Whisper aktif) sebelum mengunggah audio.'
+            : 'Harap lengkapi API key ASR dan LLM di halaman Pengaturan Kunci AI sebelum mengunggah audio.',
       });
     }
 
@@ -242,6 +247,32 @@ export function registerProjectRoutes(
     const title = data.title ?? path.basename(data.filename, ext).slice(0, 160);
     const sourceKey = STORAGE_KEYS.sourceAudio(projectId, ext);
     const expiresAt = new Date(Date.now() + config.RETENTION_DAYS * 24 * 60 * 60 * 1000);
+
+    // Snapshot non-secret ASR provider choice so queued/retrying jobs stay pinned.
+    let asrSnapshot: AsrProviderSnapshot;
+    if (user.asrSelection === 'faster-whisper') {
+      const sysRes = await pool.query<{ faster_whisper_model: string }>(
+        `SELECT faster_whisper_model FROM system_ai_settings WHERE id = 1 LIMIT 1`,
+      );
+      asrSnapshot = {
+        selection: 'faster-whisper',
+        provider: 'faster-whisper',
+        model: sysRes.rows[0]?.faster_whisper_model ?? config.FASTER_WHISPER_MODEL,
+        languageMode: data.language,
+      };
+    } else {
+      const userAiRes = await pool.query<{ asr_provider: string; asr_model: string }>(
+        `SELECT asr_provider, asr_model FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
+        [user.id],
+      );
+      const uAi = userAiRes.rows[0];
+      asrSnapshot = {
+        selection: 'external',
+        provider: uAi?.asr_provider === 'openai-compatible' ? 'openai-compatible' : 'groq',
+        model: uAi?.asr_model ?? 'whisper-large-v3-turbo',
+        languageMode: data.language,
+      };
+    }
 
     const insertResult = await pool.query<ProjectRow>(
       `INSERT INTO projects (
@@ -259,9 +290,10 @@ export function registerProjectRoutes(
          progress_percent,
          status_message,
          source_storage_key,
+         asr_provider_snapshot,
          expires_at
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'UPLOADING', 0, $11, $12, $13)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'UPLOADING', 0, $11, $12, $13::jsonb, $14)
        RETURNING *`,
       [
         projectId,
@@ -276,6 +308,7 @@ export function registerProjectRoutes(
         data.targetClipMaxSec,
         'Menunggu unggahan file audio langsung ke storage.',
         sourceKey,
+        JSON.stringify(asrSnapshot),
         expiresAt,
       ],
     );
@@ -343,7 +376,10 @@ export function registerProjectRoutes(
 
     const user = request.authUser!;
     const result = await pool.query<ProjectRow>(
-      `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      `SELECT p.*, EXISTS (SELECT 1 FROM transcripts t WHERE t.project_id = p.id) AS has_transcript
+       FROM projects p
+       WHERE p.id = $1 AND p.user_id = $2
+       LIMIT 1`,
       [params.data.id, user.id],
     );
 
@@ -485,6 +521,104 @@ export function registerProjectRoutes(
         project: mapProjectRow(updated),
         jobId: job.id,
         alreadyQueued: false,
+      });
+    },
+  );
+
+  /**
+   * 4b) Re-run analysis on a FAILED or READY project. Reuses the saved transcript
+   *     automatically when available so users never wait for ASR again after an LLM failure.
+   */
+  app.post(
+    '/api/projects/:id/reanalyze',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const params = uuidParamSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'INVALID_PROJECT_ID' });
+      }
+
+      const user = request.authUser!;
+      const projectResult = await pool.query<ProjectRow>(
+        `SELECT p.*, EXISTS (SELECT 1 FROM transcripts t WHERE t.project_id = p.id) AS has_transcript
+         FROM projects p
+         WHERE p.id = $1 AND p.user_id = $2
+         LIMIT 1`,
+        [params.data.id, user.id],
+      );
+
+      const project = projectResult.rows[0];
+      if (!project) {
+        return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+      }
+
+      if (project.status !== 'FAILED' && project.status !== 'READY') {
+        return reply.code(409).send({
+          error: 'PROJECT_BUSY',
+          message: 'Proyek masih sedang diproses atau menunggu unggahan.',
+        });
+      }
+
+      const reuseTranscript = Boolean(project.has_transcript && project.duration_seconds !== null);
+
+      if (reuseTranscript) {
+        if (!user.hasLlmKey) {
+          return reply.code(422).send({
+            error: 'AI_KEY_REQUIRED',
+            message: 'Harap lengkapi API key LLM BYOK di halaman Pengaturan Kunci AI sebelum menganalisis ulang.',
+          });
+        }
+      } else if (!user.aiReady) {
+        return reply.code(422).send({
+          error: 'AI_KEY_REQUIRED',
+          message: 'Harap lengkapi konfigurasi ASR dan LLM di halaman Pengaturan Kunci AI terlebih dahulu.',
+        });
+      }
+
+      const nextStage: ProjectStatus = reuseTranscript ? 'ANALYZING' : 'PREPROCESSING';
+      const nextProgress = reuseTranscript ? 70 : 5;
+      const nextMessage = reuseTranscript
+        ? 'Mengantrekan ulang analisis highlight menggunakan transkrip tersimpan...'
+        : 'Mengantrekan ulang proses audio dari awal...';
+
+      const updatedResult = await pool.query<ProjectRow>(
+        `UPDATE projects
+         SET status = $1,
+             progress_percent = $2,
+             status_message = $3,
+             error_code = NULL,
+             error_message = NULL
+         WHERE id = $4 AND user_id = $5
+         RETURNING *, $6::boolean AS has_transcript`,
+        [nextStage, nextProgress, nextMessage, project.id, user.id, reuseTranscript],
+      );
+
+      const updated = updatedResult.rows[0]!;
+      const job = await redis.analyzeQueue.add(
+        'analyze-project',
+        {
+          projectId: updated.id,
+          userId: user.id,
+          reuseTranscript,
+        },
+        {
+          jobId: `reanalyze-${updated.id}-${Date.now()}`,
+        },
+      );
+
+      await recordAndPublishEvent(pool, redis.commandClient, {
+        projectId: updated.id,
+        queueName: QUEUE_NAMES.ANALYZE,
+        stage: nextStage,
+        progressPercent: nextProgress,
+        message: nextMessage,
+        payload: { jobId: job.id, reuseTranscript },
+      });
+
+      return reply.code(202).send({
+        project: mapProjectRow(updated),
+        jobId: job.id,
+        reusedTranscript: reuseTranscript,
       });
     },
   );

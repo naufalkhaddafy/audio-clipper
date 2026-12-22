@@ -20,12 +20,14 @@ import {
   KeyRound,
   Loader2,
   RefreshCw,
+  Server,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   Users,
 } from 'lucide-react';
 import { Header } from '@/components/Header';
+import { AdminAsrTab } from '@/components/AdminAsrTab';
 import {
   deleteAdminProject,
   deleteAdminUser,
@@ -43,7 +45,7 @@ import {
   getStatusBadgeTone,
 } from '@/lib/format';
 
-type AdminTab = 'overview' | 'users' | 'content';
+type AdminTab = 'overview' | 'users' | 'content' | 'asr';
 
 export default function AdminPage() {
   const router = useRouter();
@@ -274,6 +276,11 @@ export default function AdminPage() {
                 id: 'content',
                 label: `Proyek & Ekspor (${projects.length})`,
                 icon: FileAudio2,
+              },
+              {
+                id: 'asr',
+                label: 'ASR Self-Hosted',
+                icon: Server,
               },
             ] as const
           ).map((tab) => {
@@ -643,6 +650,9 @@ export default function AdminPage() {
             </div>
           </div>
         )}
+
+        {/* Tab 4: Global Self-Hosted Faster-Whisper ASR */}
+        {activeTab === 'asr' && <AdminAsrTab />}
       </main>
     </div>
   );

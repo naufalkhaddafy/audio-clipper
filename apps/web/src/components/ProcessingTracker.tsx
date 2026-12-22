@@ -13,10 +13,11 @@ import {
   CheckCircle2,
   Loader2,
   Radio,
+  RotateCcw,
   Sparkles,
   Waves,
 } from 'lucide-react';
-import { getProjectEventsUrl } from '@/lib/api';
+import { getProjectEventsUrl, reanalyzeProject } from '@/lib/api';
 
 interface ProcessingTrackerProps {
   project: ProjectDTO;
@@ -82,6 +83,32 @@ export function ProcessingTracker({
     'connecting',
   );
   const [events, setEvents] = useState<ProjectProgressEvent[]>([]);
+  const [streamNonce, setStreamNonce] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+
+  const handleReanalyze = async () => {
+    setRetrying(true);
+    try {
+      const res = await reanalyzeProject(project.id);
+      setStage(res.project.status);
+      setProgress(res.project.progressPercent);
+      setMessage(
+        res.project.statusMessage ??
+          (res.reusedTranscript
+            ? 'Menganalisis ulang highlight menggunakan transkrip tersimpan...'
+            : 'Memproses ulang audio...'),
+      );
+      setErrorMessage(null);
+      setConnectionState('connecting');
+      setStreamNonce((n) => n + 1);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Gagal memulai analisis ulang.',
+      );
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   useEffect(() => {
     const source = new EventSource(getProjectEventsUrl(project.id), {
@@ -130,7 +157,7 @@ export function ProcessingTracker({
     return () => {
       source.close();
     };
-  }, [project.id, onReady, onProjectUpdate]);
+  }, [project.id, onReady, onProjectUpdate, streamNonce]);
 
   const currentIdx = STAGE_ORDER.get(stage) ?? 0;
   const isFailed = stage === 'FAILED';
@@ -210,7 +237,22 @@ export function ProcessingTracker({
                 <p className="mt-1 text-xs leading-relaxed text-rose-300/90">
                   {errorMessage ?? 'Terjadi kesalahan internal pada worker.'}
                 </p>
-                <div className="mt-4">
+                <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleReanalyze()}
+                    disabled={retrying}
+                    className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-60"
+                  >
+                    {retrying ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    )}
+                    {project.hasTranscript
+                      ? 'Analisis Ulang (Gunakan Transkrip Tersimpan)'
+                      : 'Coba Proses Ulang'}
+                  </button>
                   <Link
                     href="/dashboard"
                     className="inline-flex items-center gap-2 rounded-lg bg-rose-500/20 px-3.5 py-2 text-xs font-medium text-rose-100 ring-1 ring-rose-500/40 transition hover:bg-rose-500/30"

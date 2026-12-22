@@ -117,12 +117,25 @@ export default function DashboardPage() {
                     Kunci AI (BYOK) Wajib Dilengkapi
                   </h2>
                   <p className="mt-1 max-w-xl text-xs leading-relaxed text-amber-200/85">
-                    Aplikasi ini menggunakan mode <strong>Bring Your Own Key</strong>. Masukkan
-                    API key{' '}
-                    <strong>{!user.hasAsrKey ? 'ASR (Groq)' : ''}</strong>
-                    {!user.hasAsrKey && !user.hasLlmKey ? ' dan ' : ''}
-                    <strong>{!user.hasLlmKey ? 'LLM (Gemini/DeepSeek/OpenAI)' : ''}</strong>{' '}
-                    sebelum mulai mengunggah &amp; menganalisis audio.
+                    {user.asrSelection === 'faster-whisper' ? (
+                      <>
+                        Anda menggunakan mode <strong>Self-Hosted Faster-Whisper</strong>.
+                        Lengkapi <strong>API key LLM (BYOK)</strong>{' '}
+                        {!user.selfHostedAsrAvailable
+                          ? 'dan tunggu administrator mengaktifkan Self-Hosted ASR'
+                          : ''}{' '}
+                        sebelum mengunggah &amp; menganalisis audio.
+                      </>
+                    ) : (
+                      <>
+                        Pilih <strong>Self-Hosted Faster-Whisper</strong> (tanpa key Groq) atau
+                        masukkan API key{' '}
+                        <strong>{!user.hasAsrKey ? 'ASR (Speech-to-Text)' : ''}</strong>
+                        {!user.hasAsrKey && !user.hasLlmKey ? ' dan ' : ''}
+                        <strong>{!user.hasLlmKey ? 'LLM (Gemini/DeepSeek/OpenAI)' : ''}</strong>{' '}
+                        sebelum mulai mengunggah &amp; menganalisis audio.
+                      </>
+                    )}
                   </p>
                 </div>
               </div>

@@ -34,9 +34,11 @@ export function roundTenth(value: number): number {
 }
 
 export const LANGUAGE_LABELS: Record<ProjectLanguage, string> = {
+  auto: 'Otomatis (Auto)',
+  ar: 'Bahasa Arab',
   id: 'Bahasa Indonesia',
   en: 'Bahasa Inggris',
-  mixed: 'Campuran (ID/EN)',
+  mixed: 'Campuran (AR/ID/EN)',
 };
 
 export const STATUS_LABELS: Record<ProjectStatus, string> = {

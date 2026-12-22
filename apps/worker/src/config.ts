@@ -25,10 +25,18 @@ const envSchema = z.object({
     .default('true'),
 
   // ASR Adapter Config
-  ASR_PROVIDER: z.enum(['groq']).default('groq'),
+  ASR_PROVIDER: z.enum(['groq', 'external', 'faster-whisper']).default('external'),
   GROQ_API_KEY: z.string().default(''),
   GROQ_API_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
   GROQ_ASR_MODEL: z.string().min(1).default('whisper-large-v3-turbo'),
+
+  // Self-Hosted Faster-Whisper Service Config (optional Docker profile `asr-local`)
+  FASTER_WHISPER_URL: z.string().url().default('http://arabic-asr:8000'),
+  FASTER_WHISPER_API_KEY: z.string().default(''),
+  FASTER_WHISPER_LANGUAGE: z.enum(['auto', 'ar', 'id']).default('auto'),
+  FASTER_WHISPER_MODEL: z.string().min(1).default('small'),
+  FASTER_WHISPER_COMPUTE_TYPE: z.string().min(1).default('int8'),
+  FASTER_WHISPER_TIMEOUT: z.coerce.number().int().min(30).max(14400).default(3600),
 
   // LLM Adapter Config (OpenAI-compatible)
   LLM_PROVIDER: z.enum(['openai-compatible']).default('openai-compatible'),

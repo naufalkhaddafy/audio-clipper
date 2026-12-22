@@ -6,6 +6,7 @@ import type {
   AiProviderTarget,
   AiSettingsDTO,
   AiTestResultDTO,
+  AppTheme,
   AsrHealthStatusDTO,
   AsrProviderType,
   AsrSelectionMode,
@@ -16,7 +17,10 @@ import type {
   ProjectDTO,
   ProjectLanguage,
   SessionUserDTO,
+  SiteIconName,
+  SiteIconType,
   SystemAsrSettingsDTO,
+  SystemConfigDTO,
   UserRole,
 } from '@clipper/shared';
 import type { EditorDataDTO } from './types';
@@ -435,4 +439,36 @@ export async function testAdminAsrHealth(
     },
   );
   return data.health;
+}
+
+// ----------------------------------------------------------------------------
+// Global System Configuration (branding & default theme)
+// ----------------------------------------------------------------------------
+
+export async function getSystemConfig(): Promise<SystemConfigDTO> {
+  const data = await apiFetch<{ config: SystemConfigDTO }>('/api/system-config');
+  return data.config;
+}
+
+export async function saveAdminSystemConfig(payload: {
+  siteTitle: string;
+  siteTagline: string;
+  siteDescription: string;
+  siteIconType: SiteIconType;
+  siteIconName: SiteIconName;
+  siteIconDataUrl?: string | null;
+  defaultTheme: AppTheme;
+}): Promise<SystemConfigDTO> {
+  const data = await apiFetch<{ config: SystemConfigDTO }>('/api/admin/system-config', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  return data.config;
+}
+
+export async function resetAdminSystemIcon(): Promise<SystemConfigDTO> {
+  const data = await apiFetch<{ config: SystemConfigDTO }>('/api/admin/system-config/icon', {
+    method: 'DELETE',
+  });
+  return data.config;
 }

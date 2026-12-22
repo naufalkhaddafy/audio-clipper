@@ -16,10 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY services/arabic-asr/requirements.txt ./requirements.txt
+COPY services/whisper-asr/requirements.txt ./requirements.txt
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
-COPY services/arabic-asr/app.py ./app.py
+COPY services/whisper-asr/app.py ./app.py
 
 RUN mkdir -p /models/huggingface
 

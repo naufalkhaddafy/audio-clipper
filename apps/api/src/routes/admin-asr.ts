@@ -132,7 +132,7 @@ export async function checkFasterWhisperHealth(
       provider: 'faster-whisper',
       status: 'offline',
       latencyMs,
-      message: `Service Faster-Whisper tidak terjangkau di ${normalizedUrl}. Jalankan: docker compose --profile asr-local up -d arabic-asr`,
+      message: `Service Faster-Whisper tidak terjangkau di ${normalizedUrl}. Jalankan: docker compose --profile asr-local up -d whisper-asr`,
     };
   } finally {
     clearTimeout(timer);

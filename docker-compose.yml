@@ -121,7 +121,7 @@ services:
       ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Administrator}
       DATABASE_URL: postgresql://${POSTGRES_USER:-clipper}:${POSTGRES_PASSWORD:-clipper_dev_password}@postgres:5432/${POSTGRES_DB:-audio_clipper}
       REDIS_URL: redis://redis:6379
-      FASTER_WHISPER_URL: ${FASTER_WHISPER_URL:-http://arabic-asr:8000}
+      FASTER_WHISPER_URL: ${FASTER_WHISPER_URL:-http://whisper-asr:8000}
       FASTER_WHISPER_API_KEY: ${FASTER_WHISPER_API_KEY:-}
       FASTER_WHISPER_LANGUAGE: ${FASTER_WHISPER_LANGUAGE:-auto}
       FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-small}
@@ -167,7 +167,7 @@ services:
       BYOK_ENCRYPTION_KEY: ${BYOK_ENCRYPTION_KEY:-dev-byok-encryption-key-change-in-production}
       DATABASE_URL: postgresql://${POSTGRES_USER:-clipper}:${POSTGRES_PASSWORD:-clipper_dev_password}@postgres:5432/${POSTGRES_DB:-audio_clipper}
       REDIS_URL: redis://redis:6379
-      FASTER_WHISPER_URL: ${FASTER_WHISPER_URL:-http://arabic-asr:8000}
+      FASTER_WHISPER_URL: ${FASTER_WHISPER_URL:-http://whisper-asr:8000}
       FASTER_WHISPER_API_KEY: ${FASTER_WHISPER_API_KEY:-}
       FASTER_WHISPER_LANGUAGE: ${FASTER_WHISPER_LANGUAGE:-auto}
       FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-small}
@@ -218,14 +218,14 @@ services:
   # ----------------------------------------------------------------------------
   # Optional Self-Hosted Faster-Whisper ASR Service (CPU-only, INT8, 2 GB RAM)
   # Internal Docker network only — not exposed publicly by default.
-  # Start with: docker compose --profile asr-local up -d arabic-asr
+  # Start with: docker compose --profile asr-local up -d whisper-asr
   # ----------------------------------------------------------------------------
-  arabic-asr:
+  whisper-asr:
     profiles: ["asr-local"]
     build:
       context: .
-      dockerfile: services/arabic-asr/Dockerfile
-    container_name: clipper-arabic-asr
+      dockerfile: services/whisper-asr/Dockerfile
+    container_name: clipper-whisper-asr
     restart: unless-stopped
     environment:
       FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-small}

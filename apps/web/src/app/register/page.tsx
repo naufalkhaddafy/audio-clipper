@@ -11,10 +11,12 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { Header } from '@/components/Header';
+import { useSystemConfig } from '@/components/SystemConfigProvider';
 import { registerUser } from '@/lib/api';
 
 export default function RegisterPage() {
   const router = useRouter();
+  const { config } = useSystemConfig();
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -71,7 +73,7 @@ export default function RegisterPage() {
         <div className="rounded-2xl border border-studio-border bg-studio-panel p-6 sm:p-8">
           <div className="mb-6">
             <h1 className="text-xl font-bold tracking-tight text-zinc-100">
-              Buat Akun KlipSuara AI
+              Buat Akun {config.siteTitle}
             </h1>
             <p className="mt-1.5 text-xs text-zinc-400">
               Setelah mendaftar, Anda akan diminta memasukkan API key BYOK (Groq + LLM)

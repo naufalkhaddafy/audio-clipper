@@ -268,7 +268,7 @@ function postMultipartNoUndiciTimeout(params: {
 }
 
 /**
- * Connects to the optional self-hosted FastAPI Faster-Whisper service (`arabic-asr`)
+ * Connects to the optional self-hosted FastAPI Faster-Whisper service (`whisper-asr`)
  * over the internal Docker network. Chunks long audio into 180s segments to balance
  * live SSE progress, mixed-language detection, and low per-chunk CPU overhead.
  */
@@ -419,7 +419,7 @@ export class FasterWhisperProvider implements ASRProviderInterface {
           : '';
       if (code === 'ECONNREFUSED' || code === 'ENOTFOUND') {
         throw new Error(
-          `Tidak dapat terhubung ke service Faster-Whisper di ${this.baseUrl} (${code}). Pastikan container arabic-asr berjalan.`,
+          `Tidak dapat terhubung ke service Faster-Whisper di ${this.baseUrl} (${code}). Pastikan container whisper-asr berjalan.`,
         );
       }
       throw new Error(

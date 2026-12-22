@@ -124,7 +124,7 @@ export const FASTER_WHISPER_MODELS = [
 ] as const;
 
 export const FASTER_WHISPER_DEFAULTS = {
-  URL: 'http://arabic-asr:8000',
+  URL: 'http://whisper-asr:8000',
   MODEL: 'small',
   LANGUAGE: 'auto' as const,
   COMPUTE_TYPE: 'int8',
@@ -168,3 +168,23 @@ export const LLM_PROVIDER_PRESETS = [
     keyHintUrl: '',
   },
 ] as const;
+
+export const SITE_ICON_PRESETS = [
+  { id: 'audio-lines', label: 'Gelombang' },
+  { id: 'mic', label: 'Mikrofon' },
+  { id: 'radio', label: 'Siaran' },
+  { id: 'scissors', label: 'Pemotong' },
+  { id: 'waves', label: 'Frekuensi' },
+  { id: 'headphones', label: 'Studio' },
+] as const;
+
+export const DEFAULT_SYSTEM_CONFIG = {
+  siteTitle: 'AudioClip AI',
+  siteTagline: 'Pemotong Highlight Audio Otomatis',
+  siteDescription:
+    'Unggah podcast, kajian, webinar, atau wawancara panjang. Transkrip otomatis, deteksi highlight berbasis AI, dan editor waveform presisi.',
+  siteIconType: 'preset' as const,
+  siteIconName: 'audio-lines' as const,
+  siteIconDataUrl: null,
+  defaultTheme: 'dark' as const,
+} as const;

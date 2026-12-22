@@ -2,6 +2,27 @@
 // Shared domain types matching the PostgreSQL schema and SSE contracts
 // ============================================================================
 
+export type AppTheme = 'dark' | 'light';
+export type SiteIconType = 'preset' | 'custom';
+export type SiteIconName =
+  | 'audio-lines'
+  | 'mic'
+  | 'radio'
+  | 'scissors'
+  | 'waves'
+  | 'headphones';
+
+export interface SystemConfigDTO {
+  siteTitle: string;
+  siteTagline: string;
+  siteDescription: string;
+  siteIconType: SiteIconType;
+  siteIconName: SiteIconName;
+  siteIconDataUrl: string | null;
+  defaultTheme: AppTheme;
+  updatedAt: string;
+}
+
 export type ProjectLanguage = 'id' | 'en' | 'ar' | 'auto' | 'mixed';
 export type FasterWhisperLanguage = 'auto' | 'ar' | 'id';
 export type AsrSelectionMode = 'external' | 'faster-whisper';
@@ -151,10 +172,17 @@ export interface AdminUserDTO {
   email: string | null;
   displayName: string | null;
   role: UserRole;
+  asrSelection: AsrSelectionMode;
+  activeAsrProvider: AsrProviderType;
+  activeAsrModel: string | null;
+  asrReady: boolean;
+  aiReady: boolean;
   hasAsrKey: boolean;
   hasLlmKey: boolean;
   asrModel: string | null;
   llmModel: string | null;
+  asrVerifiedAt: string | null;
+  llmVerifiedAt: string | null;
   projectCount: number;
   exportCount: number;
   storageBytes: number;

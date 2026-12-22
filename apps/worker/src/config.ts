@@ -31,7 +31,7 @@ const envSchema = z.object({
   GROQ_ASR_MODEL: z.string().min(1).default('whisper-large-v3-turbo'),
 
   // Self-Hosted Faster-Whisper Service Config (optional Docker profile `asr-local`)
-  FASTER_WHISPER_URL: z.string().url().default('http://arabic-asr:8000'),
+  FASTER_WHISPER_URL: z.string().url().default('http://whisper-asr:8000'),
   FASTER_WHISPER_API_KEY: z.string().default(''),
   FASTER_WHISPER_LANGUAGE: z.enum(['auto', 'ar', 'id']).default('auto'),
   FASTER_WHISPER_MODEL: z.string().min(1).default('small'),

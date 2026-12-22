@@ -1,6 +1,7 @@
 import type { Config } from 'tailwindcss';
 
 const config: Config = {
+  darkMode: 'class',
   content: ['./src/**/*.{js,ts,jsx,tsx,mdx}'],
   theme: {
     extend: {
@@ -10,11 +11,11 @@ const config: Config = {
       },
       colors: {
         studio: {
-          bg: '#09090d',
-          panel: '#111218',
-          elevated: '#181a22',
-          border: '#262936',
-          muted: '#8c93a8',
+          bg: 'rgb(var(--studio-bg) / <alpha-value>)',
+          panel: 'rgb(var(--studio-panel) / <alpha-value>)',
+          elevated: 'rgb(var(--studio-elevated) / <alpha-value>)',
+          border: 'rgb(var(--studio-border) / <alpha-value>)',
+          muted: 'rgb(var(--studio-muted) / <alpha-value>)',
         },
       },
     },

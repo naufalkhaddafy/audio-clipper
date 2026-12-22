@@ -21,6 +21,7 @@ import {
   Loader2,
   RefreshCw,
   Server,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { AdminAsrTab } from '@/components/AdminAsrTab';
+import { AdminSystemTab } from '@/components/AdminSystemTab';
 import {
   deleteAdminProject,
   deleteAdminUser,
@@ -45,7 +47,7 @@ import {
   getStatusBadgeTone,
 } from '@/lib/format';
 
-type AdminTab = 'overview' | 'users' | 'content' | 'asr';
+type AdminTab = 'overview' | 'users' | 'content' | 'asr' | 'system';
 
 export default function AdminPage() {
   const router = useRouter();
@@ -282,6 +284,11 @@ export default function AdminPage() {
                 label: 'ASR Self-Hosted',
                 icon: Server,
               },
+              {
+                id: 'system',
+                label: 'Konfigurasi Sistem',
+                icon: Settings,
+              },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -289,7 +296,12 @@ export default function AdminPage() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (tab.id === 'overview' || tab.id === 'users' || tab.id === 'content') {
+                    void loadAll();
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
                   activeTab === tab.id
                     ? 'bg-violet-500/20 text-violet-200 ring-1 ring-violet-500/50'
@@ -329,7 +341,7 @@ export default function AdminPage() {
                   {overview.users.byokReady}
                 </p>
                 <p className="mt-1 text-[11px] text-zinc-500">
-                  ASR + LLM key lengkap &amp; terenkripsi
+                  ASR aktif (BYOK / Self-Hosted) + LLM key siap
                 </p>
               </div>
 
@@ -457,14 +469,30 @@ export default function AdminPage() {
                       <td className="px-4 py-3">
                         <div className="flex flex-col gap-1">
                           <span
-                            className={`text-[11px] ${u.hasAsrKey ? 'text-emerald-300' : 'text-zinc-500'}`}
+                            className={`text-[11px] ${
+                              u.asrReady
+                                ? 'text-emerald-300'
+                                : u.asrSelection === 'faster-whisper'
+                                  ? 'text-rose-300'
+                                  : 'text-zinc-500'
+                            }`}
                           >
-                            ASR: {u.hasAsrKey ? u.asrModel ?? 'Aktif' : 'Belum diisi'}
+                            ASR:{' '}
+                            {u.asrSelection === 'faster-whisper'
+                              ? u.asrReady
+                                ? `Self-Hosted (${u.activeAsrModel ?? 'small'})`
+                                : 'Self-Hosted nonaktif'
+                              : u.hasAsrKey
+                                ? `${u.activeAsrProvider === 'groq' ? 'Groq' : 'Custom'} (${u.activeAsrModel ?? u.asrModel ?? 'Aktif'})`
+                                : 'Belum diisi'}
                           </span>
                           <span
                             className={`text-[11px] ${u.hasLlmKey ? 'text-emerald-300' : 'text-zinc-500'}`}
                           >
-                            LLM: {u.hasLlmKey ? u.llmModel ?? 'Aktif' : 'Belum diisi'}
+                            LLM:{' '}
+                            {u.hasLlmKey
+                              ? `${u.llmModel ?? 'Aktif'}${u.llmVerifiedAt ? ' (terverifikasi)' : ''}`
+                              : 'Belum diisi'}
                           </span>
                         </div>
                       </td>
@@ -653,6 +681,9 @@ export default function AdminPage() {
 
         {/* Tab 4: Global Self-Hosted Faster-Whisper ASR */}
         {activeTab === 'asr' && <AdminAsrTab />}
+
+        {/* Tab 5: Global System Configuration (branding & theme) */}
+        {activeTab === 'system' && <AdminSystemTab />}
       </main>
     </div>
   );

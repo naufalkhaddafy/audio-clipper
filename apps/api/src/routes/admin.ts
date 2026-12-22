@@ -5,6 +5,8 @@ import type {
   AdminOverviewDTO,
   AdminProjectDTO,
   AdminUserDTO,
+  AsrProviderType,
+  AsrSelectionMode,
   ExportFormat,
   ExportStatus,
   ExportType,
@@ -49,11 +51,18 @@ export function registerAdminRoutes(
              COUNT(*)::text AS total,
              COUNT(*) FILTER (WHERE u.role = 'admin')::text AS admins,
              COUNT(*) FILTER (
-               WHERE a.asr_api_key_enc IS NOT NULL AND a.asr_api_key_enc <> ''
-                 AND a.llm_api_key_enc IS NOT NULL AND a.llm_api_key_enc <> ''
+               WHERE a.llm_api_key_enc IS NOT NULL AND a.llm_api_key_enc <> ''
+                 AND (
+                   (a.asr_selection = 'faster-whisper' AND COALESCE(s.allow_self_hosted_asr, FALSE) = TRUE)
+                   OR (
+                     COALESCE(a.asr_selection, 'external') <> 'faster-whisper'
+                     AND a.asr_api_key_enc IS NOT NULL AND a.asr_api_key_enc <> ''
+                   )
+                 )
              )::text AS byok_ready
            FROM users u
            LEFT JOIN user_ai_settings a ON a.user_id = u.id
+           LEFT JOIN system_ai_settings s ON s.id = 1
            WHERE u.is_guest = FALSE`,
         ),
         pool.query<{ status: string; count: string; bytes: string }>(
@@ -154,10 +163,16 @@ export function registerAdminRoutes(
       email: string | null;
       display_name: string | null;
       role: UserRole;
+      asr_selection: string | null;
+      asr_provider: string | null;
       has_asr_key: boolean;
       has_llm_key: boolean;
       asr_model: string | null;
       llm_model: string | null;
+      asr_verified_at: Date | null;
+      llm_verified_at: Date | null;
+      allow_self_hosted_asr: boolean | null;
+      faster_whisper_model: string | null;
       project_count: string;
       export_count: string;
       storage_bytes: string;
@@ -168,35 +183,70 @@ export function registerAdminRoutes(
          u.email,
          u.display_name,
          u.role,
+         a.asr_selection,
+         a.asr_provider,
          COALESCE(a.asr_api_key_enc IS NOT NULL AND a.asr_api_key_enc <> '', FALSE) AS has_asr_key,
          COALESCE(a.llm_api_key_enc IS NOT NULL AND a.llm_api_key_enc <> '', FALSE) AS has_llm_key,
          a.asr_model,
          a.llm_model,
+         a.asr_verified_at,
+         a.llm_verified_at,
+         s.allow_self_hosted_asr,
+         s.faster_whisper_model,
          (SELECT COUNT(*) FROM projects p WHERE p.user_id = u.id)::text AS project_count,
          (SELECT COUNT(*) FROM exports e WHERE e.user_id = u.id)::text AS export_count,
          (SELECT COALESCE(SUM(p.file_size_bytes), 0) FROM projects p WHERE p.user_id = u.id)::text AS storage_bytes,
          u.created_at
        FROM users u
        LEFT JOIN user_ai_settings a ON a.user_id = u.id
+       LEFT JOIN system_ai_settings s ON s.id = 1
        WHERE u.is_guest = FALSE
        ORDER BY u.created_at DESC
        LIMIT 200`,
     );
 
-    const users: AdminUserDTO[] = result.rows.map((row) => ({
-      id: row.id,
-      email: row.email,
-      displayName: row.display_name,
-      role: row.role,
-      hasAsrKey: row.has_asr_key,
-      hasLlmKey: row.has_llm_key,
-      asrModel: row.asr_model,
-      llmModel: row.llm_model,
-      projectCount: Number(row.project_count),
-      exportCount: Number(row.export_count),
-      storageBytes: Number(row.storage_bytes),
-      createdAt: row.created_at.toISOString(),
-    }));
+    const users: AdminUserDTO[] = result.rows.map((row) => {
+      const asrSelection: AsrSelectionMode =
+        row.asr_selection === 'faster-whisper' ? 'faster-whisper' : 'external';
+      const activeAsrProvider: AsrProviderType =
+        asrSelection === 'faster-whisper'
+          ? 'faster-whisper'
+          : row.asr_provider === 'openai-compatible'
+            ? 'openai-compatible'
+            : 'groq';
+      const asrReady =
+        asrSelection === 'faster-whisper'
+          ? Boolean(row.allow_self_hosted_asr)
+          : row.has_asr_key;
+      const activeAsrModel =
+        asrSelection === 'faster-whisper'
+          ? row.faster_whisper_model ?? config.FASTER_WHISPER_MODEL
+          : row.has_asr_key
+            ? row.asr_model
+            : null;
+
+      return {
+        id: row.id,
+        email: row.email,
+        displayName: row.display_name,
+        role: row.role,
+        asrSelection,
+        activeAsrProvider,
+        activeAsrModel,
+        asrReady,
+        aiReady: asrReady && row.has_llm_key,
+        hasAsrKey: row.has_asr_key,
+        hasLlmKey: row.has_llm_key,
+        asrModel: row.asr_model,
+        llmModel: row.llm_model,
+        asrVerifiedAt: row.asr_verified_at ? row.asr_verified_at.toISOString() : null,
+        llmVerifiedAt: row.llm_verified_at ? row.llm_verified_at.toISOString() : null,
+        projectCount: Number(row.project_count),
+        exportCount: Number(row.export_count),
+        storageBytes: Number(row.storage_bytes),
+        createdAt: row.created_at.toISOString(),
+      };
+    });
 
     return reply.send({ users });
   });

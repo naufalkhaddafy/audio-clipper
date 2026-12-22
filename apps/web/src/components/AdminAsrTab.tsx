@@ -38,7 +38,7 @@ export function AdminAsrTab() {
 
   const [asrDefaultProvider, setAsrDefaultProvider] = useState<AsrSelectionMode>('external');
   const [allowSelfHostedAsr, setAllowSelfHostedAsr] = useState(true);
-  const [fasterWhisperUrl, setFasterWhisperUrl] = useState('http://arabic-asr:8000');
+  const [fasterWhisperUrl, setFasterWhisperUrl] = useState('http://whisper-asr:8000');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [model, setModel] = useState('small');
@@ -282,7 +282,7 @@ export function AdminAsrTab() {
               type="url"
               value={fasterWhisperUrl}
               onChange={(e) => setFasterWhisperUrl(e.target.value)}
-              placeholder="http://arabic-asr:8000"
+              placeholder="http://whisper-asr:8000"
               className="w-full rounded-lg border border-studio-border bg-studio-elevated px-3.5 py-2.5 font-mono text-xs text-zinc-100 outline-none focus:border-violet-500/70"
             />
           </div>
@@ -403,8 +403,8 @@ export function AdminAsrTab() {
         <div className="mt-5 rounded-xl border border-studio-border bg-studio-bg p-3.5 text-[11px] text-zinc-400">
           <p className="font-semibold text-zinc-200">Perintah Menyalakan / Menghentikan Container:</p>
           <pre className="mt-1.5 overflow-x-auto font-mono text-[11px] text-amber-300/90">
-{`docker compose --profile asr-local up -d --build arabic-asr
-docker compose --profile asr-local stop arabic-asr`}
+{`docker compose --profile asr-local up -d --build whisper-asr
+docker compose --profile asr-local stop whisper-asr`}
           </pre>
         </div>
       </section>

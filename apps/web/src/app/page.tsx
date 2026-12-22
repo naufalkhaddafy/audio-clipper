@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Header } from '@/components/Header';
+import { useSystemConfig } from '@/components/SystemConfigProvider';
 import { getCurrentUser } from '@/lib/api';
 
 const PIPELINE_CARDS = [
@@ -48,6 +49,7 @@ const PIPELINE_CARDS = [
 ] as const;
 
 export default function LandingPage() {
+  const { config } = useSystemConfig();
   const [user, setUser] = useState<SessionUserDTO | null>(null);
 
   useEffect(() => {
@@ -322,7 +324,7 @@ export default function LandingPage() {
       </main>
 
       <footer className="border-t border-studio-border/80 py-6 text-center text-xs text-zinc-500">
-        KlipSuara AI • Retensi file otomatis 7 hari • Akses media eksklusif via Presigned URL
+        {config.siteTitle} • Retensi file otomatis 7 hari • Akses media eksklusif via Presigned URL
       </footer>
     </div>
   );

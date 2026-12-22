@@ -11,10 +11,12 @@ import {
   LogIn,
 } from 'lucide-react';
 import { Header } from '@/components/Header';
+import { useSystemConfig } from '@/components/SystemConfigProvider';
 import { loginUser } from '@/lib/api';
 
 export default function LoginPage() {
   const router = useRouter();
+  const { config } = useSystemConfig();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -58,7 +60,7 @@ export default function LoginPage() {
         <div className="rounded-2xl border border-studio-border bg-studio-panel p-6 sm:p-8">
           <div className="mb-6">
             <h1 className="text-xl font-bold tracking-tight text-zinc-100">
-              Masuk ke KlipSuara AI
+              Masuk ke {config.siteTitle}
             </h1>
             <p className="mt-1.5 text-xs text-zinc-400">
               Kelola proyek audio dan kunci AI BYOK terenkripsi milik Anda.

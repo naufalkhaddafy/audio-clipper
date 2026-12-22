@@ -2,36 +2,208 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: light;
+  --studio-bg: 246 247 250;
+  --studio-panel: 255 255 255;
+  --studio-elevated: 239 242 247;
+  --studio-border: 214 219 229;
+  --studio-muted: 90 98 117;
+  --scroll-track: #eef1f6;
+  --scroll-thumb: #c3cbd8;
+  --scroll-thumb-hover: #9ca7ba;
+}
+
+.dark {
+  color-scheme: dark;
+  --studio-bg: 9 9 13;
+  --studio-panel: 17 18 24;
+  --studio-elevated: 24 26 34;
+  --studio-border: 38 41 54;
+  --studio-muted: 140 147 168;
+  --scroll-track: #0d0e13;
+  --scroll-thumb: #2b2f3f;
+  --scroll-thumb-hover: #3e4459;
+}
+
 @layer base {
   html,
   body {
-    background-color: #09090d;
-    color: #f3f4f6;
+    background-color: rgb(var(--studio-bg));
+    color: #18181b;
     -webkit-font-smoothing: antialiased;
+  }
+
+  .dark body,
+  html.dark {
+    color: #f3f4f6;
+  }
+
+  /* Accessible interaction affordances (cursor & keyboard focus indicator) */
+  a[href],
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label[for],
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='tab']:not([aria-disabled='true']),
+  [role='switch']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid #d97706;
+    outline-offset: 2px;
+  }
+
+  .dark :focus-visible {
+    outline-color: #f59e0b;
   }
 }
 
-/* Crisp studio scrollbars */
+/* Light-mode polarity mappings so every existing screen meets WCAG AA contrast */
+@layer utilities {
+  html:not(.dark) .text-zinc-50,
+  html:not(.dark) .text-zinc-100 {
+    color: #18181b;
+  }
+
+  html:not(.dark) .text-zinc-200 {
+    color: #27272a;
+  }
+
+  html:not(.dark) .text-zinc-300 {
+    color: #3f3f46;
+  }
+
+  html:not(.dark) .text-zinc-400 {
+    color: #52525b;
+  }
+
+  html:not(.dark) .text-zinc-500 {
+    color: #63636e;
+  }
+
+  html:not(.dark) .hover\:text-zinc-100:hover,
+  html:not(.dark) .hover\:text-zinc-200:hover {
+    color: #09090b;
+  }
+
+  html:not(.dark) .placeholder-zinc-500::placeholder {
+    color: #71717a;
+  }
+
+  html:not(.dark) .text-amber-200,
+  html:not(.dark) .text-amber-300,
+  html:not(.dark) .text-amber-400 {
+    color: #b45309;
+  }
+
+  html:not(.dark) .text-emerald-200,
+  html:not(.dark) .text-emerald-300,
+  html:not(.dark) .text-emerald-400 {
+    color: #047857;
+  }
+
+  html:not(.dark) .text-rose-200,
+  html:not(.dark) .text-rose-300,
+  html:not(.dark) .text-rose-400,
+  html:not(.dark) .text-rose-100 {
+    color: #be123c;
+  }
+
+  html:not(.dark) .text-violet-200,
+  html:not(.dark) .text-violet-300,
+  html:not(.dark) .text-violet-400 {
+    color: #6d28d9;
+  }
+
+  html:not(.dark) .text-sky-300,
+  html:not(.dark) .text-sky-400 {
+    color: #0369a1;
+  }
+
+  html:not(.dark) .hover\:text-rose-300:hover,
+  html:not(.dark) .hover\:text-rose-400:hover {
+    color: #9f1239;
+  }
+
+  html:not(.dark) .hover\:text-violet-200:hover {
+    color: #5b21b6;
+  }
+
+  html:not(.dark) .bg-zinc-900,
+  html:not(.dark) .bg-zinc-900\/80 {
+    background-color: #f1f3f7;
+  }
+
+  html:not(.dark) .bg-zinc-800 {
+    background-color: #e4e8f0;
+  }
+
+  html:not(.dark) .hover\:bg-zinc-700:hover,
+  html:not(.dark) .hover\:bg-zinc-800:hover {
+    background-color: #dce2ec;
+  }
+
+  html:not(.dark) .border-zinc-600,
+  html:not(.dark) .border-zinc-700,
+  html:not(.dark) .border-zinc-800 {
+    border-color: #cbd5e1;
+  }
+
+  html:not(.dark) .hover\:border-zinc-500:hover {
+    border-color: #94a3b8;
+  }
+
+  html:not(.dark) .from-amber-400,
+  html:not(.dark) .text-amber-300\/90 {
+    color: #92400e;
+  }
+}
+
+/* Crisp studio scrollbars matching active theme */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0d0e13;
+  background: var(--scroll-track);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2b2f3f;
+  background: var(--scroll-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3e4459;
+  background: var(--scroll-thumb-hover);
 }
 
 /* Subtle polish for Wavesurfer region handles */
 ::part(region-handle) {
   width: 6px !important;
   border-radius: 3px;
+}
+
+/* Respect user motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

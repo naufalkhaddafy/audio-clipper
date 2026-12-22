@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { formatTimecode, roundTenth } from '@/lib/format';
 import { normalizeAudiowaveformPeaks } from '@/lib/peaks';
+import { useSystemConfig } from '@/components/SystemConfigProvider';
 
 interface WaveformEditorProps {
   audioUrl: string;
@@ -43,6 +44,7 @@ export function WaveformEditor({
   onRegionChange,
   onResetToAi,
 }: WaveformEditorProps) {
+  const { theme } = useSystemConfig();
   const containerRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
@@ -75,6 +77,15 @@ export function WaveformEditor({
   useEffect(() => {
     onRegionChangeRef.current = onRegionChange;
   }, [onRegionChange]);
+
+  // Keep Wavesurfer canvas colors crisp when switching between Light and Dark themes.
+  useEffect(() => {
+    wsRef.current?.setOptions({
+      waveColor: theme === 'light' ? '#94a3b8' : '#3f465e',
+      progressColor: theme === 'light' ? '#d97706' : '#f59e0b',
+      cursorColor: theme === 'light' ? '#18181b' : '#fef3c7',
+    });
+  }, [theme]);
 
   // Initialize Wavesurfer with pre-computed BBC audiowaveform peaks + <audio> streaming.
   useEffect(() => {
@@ -118,9 +129,9 @@ export function WaveformEditor({
         duration: durationSeconds > 0 ? durationSeconds : undefined,
         height: 112,
         normalize: true,
-        waveColor: '#3f465e',
-        progressColor: '#f59e0b',
-        cursorColor: '#fef3c7',
+        waveColor: theme === 'light' ? '#94a3b8' : '#3f465e',
+        progressColor: theme === 'light' ? '#d97706' : '#f59e0b',
+        cursorColor: theme === 'light' ? '#18181b' : '#fef3c7',
         cursorWidth: 2,
         barWidth: 2,
         barGap: 1,

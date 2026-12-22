@@ -1,4 +1,4 @@
-# KlipSuara AI — AI Audio Highlight Clipper
+# AudioClip AI — AI Audio Highlight Clipper
 
 MVP aplikasi web untuk mengunggah rekaman audio panjang (podcast, kajian, webinar, wawancara hingga 200 MB / 2 jam), mentranskrip otomatis dengan *word-level timestamps*, mendeteksi segmen highlight paling menarik menggunakan LLM (**Segment-ID anti-halusinasi**), dan mengedit/mengekspor klip berkualitas tinggi via **Wavesurfer.js** & **FFmpeg**.
 
@@ -53,25 +53,25 @@ MVP aplikasi web untuk mengunggah rekaman audio panjang (podcast, kajian, webina
 
 Aplikasi mendukung 2 sumber ASR berdampingan tanpa saling menggantikan:
 1. **External ASR API (BYOK):** Groq Whisper, OpenAI Whisper, atau endpoint OpenAI-compatible kustom.
-2. **Self-Hosted Faster-Whisper (`arabic-asr`):** Python 3.11 + CTranslate2 (`small` INT8, **2 CPU core, 2 GB RAM**, `beam_size=3`, jaringan internal Docker saja, volume model persisten).
+2. **Self-Hosted Faster-Whisper (`whisper-asr`):** Python 3.11 + CTranslate2 (`small` INT8, **3 CPU core, 2 GB RAM**, `beam_size=1`, `temperature=0.0`, jaringan internal Docker saja, volume model persisten).
 
 ### Menjalankan & Menghentikan Container Opsional
 ```bash
 # Menyalakan service Faster-Whisper (profile opsional)
-docker compose --profile asr-local up -d --build arabic-asr
+docker compose --profile asr-local up -d --build whisper-asr
 
 # Cek log & status health
-docker compose --profile asr-local logs -f arabic-asr
+docker compose --profile asr-local logs -f whisper-asr
 
 # Menghentikan tanpa memengaruhi aplikasi utama / External ASR
-docker compose --profile asr-local stop arabic-asr
+docker compose --profile asr-local stop whisper-asr
 ```
 
 ### Variabel Environment Utama
 | Variabel | Default | Keterangan |
 | :--- | :--- | :--- |
 | `ASR_PROVIDER` | `external` | `external` \| `faster-whisper` |
-| `FASTER_WHISPER_URL` | `http://arabic-asr:8000` | URL internal Docker (tidak diekspos ke publik) |
+| `FASTER_WHISPER_URL` | `http://whisper-asr:8000` | URL internal Docker (tidak diekspos ke publik) |
 | `FASTER_WHISPER_API_KEY` | *(kosong)* | Opsional; jika diisi wajib dikirim sebagai Bearer token |
 | `FASTER_WHISPER_LANGUAGE` | `auto` | `auto` \| `ar` \| `id` (`task="transcribe"`, tidak menerjemahkan) |
 | `FASTER_WHISPER_MODEL` | `small` | `small` (rekomendasi RAM 2 GB) \| `base` \| `medium` |

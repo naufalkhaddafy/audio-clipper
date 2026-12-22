@@ -24,9 +24,9 @@ from faster_whisper import WhisperModel
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s [arabic-asr] %(levelname)s %(message)s",
+    format="%(asctime)s [whisper-asr] %(levelname)s %(message)s",
 )
-logger = logging.getLogger("arabic-asr")
+logger = logging.getLogger("whisper-asr")
 
 MODEL_NAME = os.getenv("FASTER_WHISPER_MODEL", "small")
 COMPUTE_TYPE = os.getenv("FASTER_WHISPER_COMPUTE_TYPE", "int8")
@@ -37,7 +37,7 @@ DEFAULT_LANGUAGE = os.getenv("FASTER_WHISPER_LANGUAGE", "auto")
 API_KEY = os.getenv("FASTER_WHISPER_API_KEY", "").strip()
 MODEL_CACHE_DIR = os.getenv("HF_HOME", "/models/huggingface")
 
-app = FastAPI(title="KlipSuara Self-Hosted Faster-Whisper ASR", version="1.0.0")
+app = FastAPI(title="AudioClip AI Self-Hosted Faster-Whisper ASR", version="1.0.0")
 
 # Serialize inference so a single CPU worker never exceeds the 2 GB RAM budget.
 _model_lock = threading.Lock()

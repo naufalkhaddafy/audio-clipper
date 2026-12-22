@@ -36,7 +36,7 @@ const envSchema = z.object({
   MAX_DURATION_SECONDS: z.coerce.number().int().positive().default(MEDIA_LIMITS.MAX_DURATION_SECONDS),
   RETENTION_DAYS: z.coerce.number().int().positive().default(MEDIA_LIMITS.DEFAULT_RETENTION_DAYS),
 
-  FASTER_WHISPER_URL: z.string().url().default('http://arabic-asr:8000'),
+  FASTER_WHISPER_URL: z.string().url().default('http://whisper-asr:8000'),
   FASTER_WHISPER_API_KEY: z.string().default(''),
   FASTER_WHISPER_LANGUAGE: z.enum(['auto', 'ar', 'id']).default('auto'),
   FASTER_WHISPER_MODEL: z.string().min(1).default('small'),

@@ -10,6 +10,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerAiSettingsRoutes } from './routes/ai-settings.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerAdminAsrRoutes } from './routes/admin-asr.js';
+import { registerSystemConfigRoutes } from './routes/system-config.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerExportRoutes } from './routes/exports.js';
 
@@ -75,6 +76,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerAiSettingsRoutes(app, { pool, config });
   registerAdminRoutes(app, { pool, config, redis, storage });
   registerAdminAsrRoutes(app, { pool, config });
+  registerSystemConfigRoutes(app, { pool, config });
   registerProjectRoutes(app, { pool, config, redis, storage });
   registerExportRoutes(app, { pool, config, redis, storage });
 

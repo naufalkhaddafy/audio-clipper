@@ -26,6 +26,29 @@ MVP aplikasi web untuk mengunggah rekaman audio panjang (podcast, kajian, webina
 
 ---
 
+## Fitur Tambahan
+
+### Impor dari URL (yt-dlp)
+Buat proyek langsung dari link YouTube/podcast tanpa upload manual:
+
+```bash
+curl -X POST http://localhost:4000/api/projects/from-url \
+  -H 'Content-Type: application/json' \
+  -b "clipper_session=<cookie>" \
+  -d '{"url":"https://www.youtube.com/watch?v=...","language":"id"}'
+```
+
+Worker mengunduh stream audio terbaik (`yt-dlp`), mengunggahnya ke object storage,
+lalu menjalankan pipeline normal. URL privat/loopback/link-local diblokir (guard SSRF).
+Env opsional: `YTDLP_BIN` (default `yt-dlp`), `YTDLP_TIMEOUT_SEC` (default `1800`).
+
+### Ekspor Video Vertikal (MP4)
+Ekspor satu highlight sebagai MP4 1080x1920 (waveform + caption word-synced, terbakar)
+siap Reels/TikTok/Shorts. Audio dinormalisasi -14 LUFS + fade lebih dulu, lalu dirender
+dengan FFmpeg `showwaves` + `ass`. Pilih tombol **Ekspor MP4 Vertikal** di editor.
+
+---
+
 ## Cara Menjalankan (Docker Compose)
 
 1. **Salin konfigurasi environment:**

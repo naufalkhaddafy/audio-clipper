@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   EXPORT_DEFAULTS,
   QUEUE_NAMES,
+  VIDEO_EXPORT_DEFAULTS,
   type ExportDTO,
   type ExportFormat,
   type ExportStatus,
@@ -49,7 +50,7 @@ const createExportBody = z.discriminatedUnion('exportType', [
   z.object({
     exportType: z.literal('single'),
     highlightId: z.string().uuid(),
-    format: z.enum(['mp3', 'wav']).default('mp3'),
+    format: z.enum(['mp3', 'wav', 'mp4']).default('mp3'),
   }),
   z.object({
     exportType: z.literal('batch_zip'),
@@ -77,6 +78,8 @@ function getContentType(format: ExportFormat): string {
       return 'audio/wav';
     case 'zip':
       return 'application/zip';
+    case 'mp4':
+      return 'video/mp4';
   }
 }
 
@@ -94,20 +97,15 @@ function slugify(value: string): string {
 
 async function mapExportRow(
   row: ExportRow,
-  storage: StorageService,
-  config: AppConfig,
+  _storage: StorageService,
+  _config: AppConfig,
 ): Promise<ExportDTO> {
   const downloadFilename = buildDownloadFilename(row);
-  let downloadUrl: string | null = null;
-
-  if (row.status === 'READY' && row.storage_key) {
-    downloadUrl = await storage.createPresignedGetUrl({
-      key: row.storage_key,
-      downloadFilename,
-      responseContentType: getContentType(row.format),
-      expiresInSeconds: config.PRESIGNED_GET_TTL_SECONDS,
-    });
-  }
+  // Same-origin proxy download (works on public domains without exposing storage).
+  const downloadUrl =
+    row.status === 'READY' && row.storage_key
+      ? `/api/projects/${row.project_id}/exports/${row.id}/download`
+      : null;
 
   return {
     id: row.id,
@@ -228,6 +226,14 @@ export function registerExportRoutes(
           truePeakDb: EXPORT_DEFAULTS.TRUE_PEAK_DB,
           lra: EXPORT_DEFAULTS.LRA,
           fadeMs: EXPORT_DEFAULTS.FADE_MS,
+          ...(format === 'mp4'
+            ? {
+                width: VIDEO_EXPORT_DEFAULTS.WIDTH,
+                height: VIDEO_EXPORT_DEFAULTS.HEIGHT,
+                fps: VIDEO_EXPORT_DEFAULTS.FPS,
+                captions: true,
+              }
+            : {}),
           label: `#${hl.rank} ${hl.title}`,
           startSec: Number(hl.user_start_sec),
           endSec: Number(hl.user_end_sec),

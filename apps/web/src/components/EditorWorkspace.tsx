@@ -231,7 +231,7 @@ export function EditorWorkspace({ initialData, user }: EditorWorkspaceProps) {
     }
   };
 
-  const handleSingleExport = async (format: 'mp3' | 'wav') => {
+  const handleSingleExport = async (format: 'mp3' | 'wav' | 'mp4') => {
     if (!activeHighlight) return;
     setExportError(null);
     setSubmittingExport(format);
@@ -350,6 +350,20 @@ export function EditorWorkspace({ initialData, user }: EditorWorkspaceProps) {
                 <Download className="h-3.5 w-3.5" />
               )}
               Ekspor WAV
+            </button>
+            <button
+              type="button"
+              disabled={!activeHighlight || submittingExport !== null}
+              onClick={() => void handleSingleExport('mp4')}
+              title="Video vertikal 1080x1920 + caption (siap Reels/TikTok/Shorts)"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-50"
+            >
+              {submittingExport === 'mp4' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              Ekspor MP4 Vertikal
             </button>
 
             <div className="inline-flex items-center overflow-hidden rounded-xl border border-amber-500/50 bg-studio-elevated">

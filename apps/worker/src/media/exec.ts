@@ -9,6 +9,8 @@ export interface ExecResult {
 export interface ExecOptions {
   timeoutMs?: number;
   maxOutputBytes?: number;
+  /** Working directory for the spawned binary (used for relative asset paths like ASS subtitles). */
+  cwd?: string;
 }
 
 /**
@@ -26,6 +28,7 @@ export function runBinary(
     const child = spawn(command, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      cwd: options.cwd,
     });
 
     const stdoutChunks: Buffer[] = [];

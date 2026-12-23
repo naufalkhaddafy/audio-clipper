@@ -38,7 +38,7 @@ export type ProjectStatus =
   | 'EXPIRED';
 
 export type ExportType = 'single' | 'batch_zip';
-export type ExportFormat = 'mp3' | 'wav' | 'zip';
+export type ExportFormat = 'mp3' | 'wav' | 'zip' | 'mp4';
 export type ExportStatus = 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED' | 'EXPIRED';
 
 export interface TranscriptWord {
@@ -221,7 +221,7 @@ export interface AdminExportDTO {
 }
 
 export type AiProviderTarget = 'asr' | 'llm';
-export type AsrProviderType = 'groq' | 'openai-compatible' | 'faster-whisper';
+export type AsrProviderType = 'groq' | 'openai-compatible' | 'elevenlabs' | 'faster-whisper';
 
 export interface SelfHostedAsrPublicInfoDTO {
   enabled: boolean;
@@ -311,6 +311,10 @@ export interface ProjectDTO {
   expiresAt: string;
   processedAt: string | null;
   hasTranscript?: boolean;
+  /** Origin of the source media: direct browser upload or remote URL import. */
+  sourceKind?: 'upload' | 'url';
+  /** Original remote URL when the project was created via URL import. */
+  sourceUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -13,6 +13,7 @@ import { registerAdminAsrRoutes } from './routes/admin-asr.js';
 import { registerSystemConfigRoutes } from './routes/system-config.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerExportRoutes } from './routes/exports.js';
+import { registerMediaRoutes } from './routes/media.js';
 
 export interface AppDependencies {
   config: AppConfig;
@@ -79,6 +80,7 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
   registerSystemConfigRoutes(app, { pool, config });
   registerProjectRoutes(app, { pool, config, redis, storage });
   registerExportRoutes(app, { pool, config, redis, storage });
+  registerMediaRoutes(app, { pool, config, storage });
 
   return app;
 }

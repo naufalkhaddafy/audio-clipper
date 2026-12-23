@@ -15,8 +15,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     curl \
     ca-certificates \
+    fonts-dejavu-core \
     tini \
     && rm -rf /var/lib/apt/lists/*
+
+# Install yt-dlp (standalone PyInstaller build) for URL import, plus confirm it runs.
+RUN curl -fsSLo /usr/local/bin/yt-dlp \
+       "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux" \
+    && chmod +x /usr/local/bin/yt-dlp \
+    && yt-dlp --version
 
 # Install BBC audiowaveform from official Debian 12 (Bookworm) release package.
 RUN ARCH="${TARGETARCH:-amd64}" \

@@ -193,6 +193,19 @@ export async function createProject(params: {
   });
 }
 
+export async function createProjectFromUrl(params: {
+  url: string;
+  title?: string;
+  language: ProjectLanguage;
+  targetClipMinSec: number;
+  targetClipMaxSec: number;
+}): Promise<{ project: ProjectDTO; jobId: string }> {
+  return apiFetch<{ project: ProjectDTO; jobId: string }>('/api/projects/from-url', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
 /**
  * Direct browser-to-storage upload via Presigned PUT URL using XMLHttpRequest
  * so we can report accurate byte-level upload progress (0-100%).
@@ -309,7 +322,7 @@ export function getProjectEventsUrl(projectId: string): string {
 export async function createSingleExport(
   projectId: string,
   highlightId: string,
-  format: 'mp3' | 'wav',
+  format: 'mp3' | 'wav' | 'mp4',
 ): Promise<ExportDTO> {
   const data = await apiFetch<{ export: ExportDTO }>(`/api/projects/${projectId}/exports`, {
     method: 'POST',

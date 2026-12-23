@@ -2,7 +2,7 @@ import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { UnrecoverableError } from 'bullmq';
 import type { Redis } from 'ioredis';
-import { STORAGE_KEYS, type ExportJobPayload } from '@clipper/shared';
+import { STORAGE_KEYS, type ExportJobPayload, type TranscriptWord } from '@clipper/shared';
 import type { WorkerConfig } from '../config.js';
 import type { DbPool } from '../db.js';
 import type { WorkerStorage } from '../storage.js';
@@ -13,12 +13,13 @@ import {
   sanitizeArchiveFilename,
   type ZipEntry,
 } from '../media/exporter.js';
+import { exportVerticalVideoClip } from '../media/video-exporter.js';
 
 interface ExportDbRow {
   id: string;
   project_id: string;
   export_type: 'single' | 'batch_zip';
-  format: 'mp3' | 'wav' | 'zip';
+  format: 'mp3' | 'wav' | 'zip' | 'mp4';
   render_settings: {
     clipFormat?: 'mp3' | 'wav';
     targetLufs?: number;
@@ -86,14 +87,9 @@ export async function runExportPipeline(
   }
 
   const settings = exportRow.render_settings ?? {};
-  const clipFormat: 'mp3' | 'wav' =
-    exportRow.export_type === 'single'
-      ? exportRow.format === 'wav'
-        ? 'wav'
-        : 'mp3'
-      : settings.clipFormat === 'wav'
-        ? 'wav'
-        : 'mp3';
+  const singleFormat: 'mp3' | 'wav' | 'mp4' =
+    exportRow.format === 'wav' ? 'wav' : exportRow.format === 'mp4' ? 'mp4' : 'mp3';
+  const batchClipFormat: 'mp3' | 'wav' = settings.clipFormat === 'wav' ? 'wav' : 'mp3';
 
   const targetLufs = settings.targetLufs ?? config.EXPORT_TARGET_LUFS;
   const truePeakDb = settings.truePeakDb ?? config.EXPORT_TRUE_PEAK_DB;
@@ -125,30 +121,82 @@ export async function runExportPipeline(
       const startSec = Number(hl.user_start_sec);
       const endSec = Number(hl.user_end_sec);
       const durationSec = Math.max(0.5, endSec - startSec);
-      const localOutputPath = path.join(jobTempDir, `clip.${clipFormat}`);
 
       await emitExportProgress(pool, redisPublisher, {
         exportId,
         projectId,
         status: 'PROCESSING',
         progressPercent: 45,
-        message: `Memotong & normalisasi (-14 LUFS, fade ${fadeMs} ms) klip #${hl.rank}...`,
+        message:
+          singleFormat === 'mp4'
+            ? `Memotong & normalisasi audio klip #${hl.rank} (persiapan video vertikal)...`
+            : `Memotong & normalisasi (-14 LUFS, fade ${fadeMs} ms) klip #${hl.rank}...`,
       });
 
-      await exportMasteredClip({
-        inputPath: localSourcePath,
-        outputPath: localOutputPath,
-        startSec,
-        endSec,
-        format: clipFormat,
-        targetLufs,
-        truePeakDb,
-        lra,
-        fadeMs,
-      });
+      let localOutputPath: string;
+      let contentType: string;
+
+      if (singleFormat === 'mp4') {
+        // Master the audio first, then render a vertical video from the mastered
+        // clip so loudness/fades match the audio-only export exactly.
+        const masteredPath = path.join(jobTempDir, 'clip-mastered.mp3');
+        await exportMasteredClip({
+          inputPath: localSourcePath,
+          outputPath: masteredPath,
+          startSec,
+          endSec,
+          format: 'mp3',
+          targetLufs,
+          truePeakDb,
+          lra,
+          fadeMs,
+        });
+
+        const transcriptWords = await pool.query<{ words: TranscriptWord[] }>(
+          `SELECT words FROM transcripts WHERE project_id = $1 LIMIT 1`,
+          [projectId],
+        );
+        const words = Array.isArray(transcriptWords.rows[0]?.words)
+          ? transcriptWords.rows[0]!.words
+          : [];
+
+        await emitExportProgress(pool, redisPublisher, {
+          exportId,
+          projectId,
+          status: 'PROCESSING',
+          progressPercent: 70,
+          message: 'Merender video vertikal 1080x1920 + gelombang & caption...',
+        });
+
+        localOutputPath = path.join(jobTempDir, 'clip.mp4');
+        await exportVerticalVideoClip({
+          audioPath: masteredPath,
+          outputPath: localOutputPath,
+          words,
+          clipStartSec: startSec,
+          clipEndSec: endSec,
+          jobTempDir,
+          fontName: config.VIDEO_FONT_NAME,
+        });
+        contentType = 'video/mp4';
+      } else {
+        localOutputPath = path.join(jobTempDir, `clip.${singleFormat}`);
+        await exportMasteredClip({
+          inputPath: localSourcePath,
+          outputPath: localOutputPath,
+          startSec,
+          endSec,
+          format: singleFormat,
+          targetLufs,
+          truePeakDb,
+          lra,
+          fadeMs,
+        });
+        contentType = singleFormat === 'wav' ? 'audio/wav' : 'audio/mpeg';
+      }
 
       const fileInfo = await stat(localOutputPath);
-      const storageKey = STORAGE_KEYS.singleExport(projectId, exportId, clipFormat);
+      const storageKey = STORAGE_KEYS.singleExport(projectId, exportId, singleFormat);
 
       await emitExportProgress(pool, redisPublisher, {
         exportId,
@@ -161,7 +209,7 @@ export async function runExportPipeline(
       await storage.uploadFile({
         key: storageKey,
         filePath: localOutputPath,
-        contentType: clipFormat === 'wav' ? 'audio/wav' : 'audio/mpeg',
+        contentType,
       });
 
       await emitExportProgress(pool, redisPublisher, {
@@ -169,7 +217,7 @@ export async function runExportPipeline(
         projectId,
         status: 'READY',
         progressPercent: 100,
-        message: `Klip #${hl.rank} (${clipFormat.toUpperCase()}) siap diunduh!`,
+        message: `Klip #${hl.rank} (${singleFormat.toUpperCase()}) siap diunduh!`,
         storageKey,
         fileSizeBytes: fileInfo.size,
         durationSeconds: Number(durationSec.toFixed(3)),
@@ -188,7 +236,7 @@ export async function runExportPipeline(
       const endSec = Number(hl.user_end_sec);
       totalDurationSec += Math.max(0.5, endSec - startSec);
 
-      const archiveName = sanitizeArchiveFilename(hl.rank, hl.title, clipFormat);
+      const archiveName = sanitizeArchiveFilename(hl.rank, hl.title, batchClipFormat);
       const localClipPath = path.join(jobTempDir, archiveName);
 
       const pct = 15 + Math.round((i / total) * 60);
@@ -197,7 +245,7 @@ export async function runExportPipeline(
         projectId,
         status: 'PROCESSING',
         progressPercent: pct,
-        message: `Merender klip ${i + 1}/${total}: #${hl.rank} (${clipFormat.toUpperCase()})...`,
+        message: `Merender klip ${i + 1}/${total}: #${hl.rank} (${batchClipFormat.toUpperCase()})...`,
       });
 
       await exportMasteredClip({
@@ -205,7 +253,7 @@ export async function runExportPipeline(
         outputPath: localClipPath,
         startSec,
         endSec,
-        format: clipFormat,
+        format: batchClipFormat,
         targetLufs,
         truePeakDb,
         lra,

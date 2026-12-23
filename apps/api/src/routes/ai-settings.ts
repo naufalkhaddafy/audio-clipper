@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type {
   AiSettingsDTO,
   AiTestResultDTO,
+  AsrProviderType,
   AsrSelectionMode,
   FasterWhisperLanguage,
   SelfHostedAsrPublicInfoDTO,
@@ -40,7 +41,7 @@ const saveSettingsSchema = z.object({
   asrSelection: z.enum(['external', 'faster-whisper']).optional(),
   asr: z
     .object({
-      provider: z.enum(['groq', 'openai-compatible', 'faster-whisper']).optional(),
+      provider: z.enum(['groq', 'openai-compatible', 'elevenlabs', 'faster-whisper']).optional(),
       baseUrl: z.string().trim().url('URL Base ASR tidak valid.').optional(),
       model: z.string().trim().min(1, 'Nama model ASR wajib diisi.').max(160).optional(),
       apiKey: z.string().trim().max(400).optional(),
@@ -55,10 +56,16 @@ const saveSettingsSchema = z.object({
     .optional(),
 });
 
-function inferAsrProvider(baseUrl: string, explicit?: string): 'groq' | 'openai-compatible' {
+function inferAsrProvider(
+  baseUrl: string,
+  explicit?: string,
+): 'groq' | 'openai-compatible' | 'elevenlabs' {
   if (explicit === 'openai-compatible') return 'openai-compatible';
   if (explicit === 'groq') return 'groq';
-  return baseUrl.toLowerCase().includes('api.groq.com') ? 'groq' : 'openai-compatible';
+  if (explicit === 'elevenlabs') return 'elevenlabs';
+  const lower = baseUrl.toLowerCase();
+  if (lower.includes('elevenlabs')) return 'elevenlabs';
+  return lower.includes('api.groq.com') ? 'groq' : 'openai-compatible';
 }
 
 const testSettingsSchema = z.object({
@@ -125,10 +132,7 @@ function mapSettingsRow(
   const asrSelection: AsrSelectionMode =
     row?.asr_selection === 'faster-whisper' ? 'faster-whisper' : 'external';
   const asrBaseUrl = row?.asr_base_url ?? DEFAULT_ASR_BASE_URL;
-  const asrProvider: 'groq' | 'openai-compatible' =
-    row?.asr_provider === 'openai-compatible'
-      ? 'openai-compatible'
-      : inferAsrProvider(asrBaseUrl, row?.asr_provider === 'groq' ? 'groq' : undefined);
+  const asrProvider: AsrProviderType = inferAsrProvider(asrBaseUrl, row?.asr_provider);
 
   const asrReady =
     asrSelection === 'faster-whisper' ? selfHostedAsr.enabled : hasAsrKey;
@@ -161,6 +165,7 @@ async function pingOpenAiCompatibleModels(params: {
   baseUrl: string;
   apiKey: string;
   targetModel: string;
+  authScheme?: 'bearer' | 'xi-api-key';
 }): Promise<{ ok: boolean; message: string; latencyMs: number; modelFound?: boolean }> {
   const normalizedBase = params.baseUrl.replace(/\/+$/, '');
   const startedAt = Date.now();
@@ -170,9 +175,10 @@ async function pingOpenAiCompatibleModels(params: {
   try {
     const response = await fetch(`${normalizedBase}/models`, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${params.apiKey}`,
-      },
+      headers:
+        params.authScheme === 'xi-api-key'
+          ? { 'xi-api-key': params.apiKey }
+          : { Authorization: `Bearer ${params.apiKey}` },
       signal: controller.signal,
     });
 
@@ -195,11 +201,20 @@ async function pingOpenAiCompatibleModels(params: {
       };
     }
 
-    const body = (await response.json().catch(() => null)) as {
-      data?: Array<{ id?: string }>;
-    } | null;
-
-    const modelIds = (body?.data ?? []).map((m) => m.id ?? '').filter(Boolean);
+    const body = (await response.json().catch(() => null)) as unknown;
+    const rawModels = Array.isArray(body)
+      ? body
+      : Array.isArray((body as { data?: unknown } | null)?.data)
+        ? (body as { data: unknown[] }).data
+        : [];
+    const modelIds = rawModels
+      .map((m) => {
+        const row = m as { id?: unknown; model_id?: unknown };
+        if (typeof row.id === 'string') return row.id;
+        if (typeof row.model_id === 'string') return row.model_id;
+        return '';
+      })
+      .filter(Boolean);
     const normalizedTarget = params.targetModel.replace(/^models\//, '').toLowerCase();
     const modelFound =
       modelIds.length === 0
@@ -482,6 +497,8 @@ export function registerAiSettingsRoutes(
         baseUrl,
         apiKey: apiKeyToTest,
         targetModel: model,
+        authScheme:
+          isAsr && inferAsrProvider(baseUrl) === 'elevenlabs' ? 'xi-api-key' : 'bearer',
       });
 
       // Mark verified timestamp when testing the currently saved key.

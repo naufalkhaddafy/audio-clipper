@@ -18,6 +18,7 @@ import {
 import {
   confirmProjectUpload,
   createProject,
+  createProjectFromUrl,
   uploadFileToPresignedUrl,
 } from '@/lib/api';
 import { formatBytes, formatDurationLabel } from '@/lib/format';
@@ -81,6 +82,8 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
   const [title, setTitle] = useState('');
   const [language, setLanguage] = useState<ProjectLanguage>('id');
   const [presetId, setPresetId] = useState<(typeof DURATION_PRESETS)[number]['id']>('medium');
+  const [mode, setMode] = useState<'upload' | 'url'>('upload');
+  const [sourceUrl, setSourceUrl] = useState('');
 
   const [isDragging, setIsDragging] = useState(false);
   const [validating, setValidating] = useState(false);
@@ -139,8 +142,38 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
     }
   };
 
+  const handleUrlSubmit = async () => {
+    if (!sourceUrl.trim()) {
+      setError('Tempel URL audio/video (YouTube, podcast, dll) terlebih dahulu.');
+      return;
+    }
+
+    const preset = DURATION_PRESETS.find((p) => p.id === presetId) ?? DURATION_PRESETS[1];
+    setError(null);
+
+    try {
+      setUploadStage('creating');
+      const created = await createProjectFromUrl({
+        url: sourceUrl.trim(),
+        title: title.trim() || undefined,
+        language,
+        targetClipMinSec: preset.min,
+        targetClipMaxSec: preset.max,
+      });
+      onUploaded?.();
+      router.push(`/projects/${created.project.id}`);
+    } catch (err) {
+      setUploadStage('idle');
+      setError(err instanceof Error ? err.message : 'Gagal mengimpor audio dari URL.');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === 'url') {
+      await handleUrlSubmit();
+      return;
+    }
     if (!file) {
       setError('Pilih file audio terlebih dahulu.');
       return;
@@ -194,7 +227,52 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
       onSubmit={handleSubmit}
       className="rounded-2xl border border-studio-border bg-studio-panel p-5 sm:p-7"
     >
+      {/* Source mode toggle */}
+      <div className="mb-4 inline-flex overflow-hidden rounded-xl border border-studio-border bg-studio-elevated">
+        {(['upload', 'url'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            disabled={isBusy}
+            onClick={() => {
+              setMode(m);
+              setError(null);
+            }}
+            className={`px-4 py-2 text-xs font-semibold transition ${
+              mode === m ? 'bg-amber-500 text-zinc-950' : 'text-zinc-300 hover:text-amber-300'
+            }`}
+          >
+            {m === 'upload' ? 'Unggah File' : 'Impor dari URL'}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'url' && (
+        <div className="rounded-xl border border-dashed border-studio-border bg-studio-elevated/50 p-5">
+          <label
+            htmlFor="source-url"
+            className="mb-1.5 block text-xs font-medium text-zinc-300"
+          >
+            URL Audio / Video
+          </label>
+          <input
+            id="source-url"
+            type="url"
+            value={sourceUrl}
+            onChange={(e) => setSourceUrl(e.target.value)}
+            disabled={isBusy}
+            placeholder="https://www.youtube.com/watch?v=..."
+            className="w-full rounded-lg border border-studio-border bg-studio-elevated px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-amber-500/70 focus:ring-2 focus:ring-amber-500/20 disabled:opacity-60"
+          />
+          <p className="mt-2 text-[11px] text-zinc-500">
+            Didukung YouTube, SoundCloud, podcast, dan situs yang dikenali yt-dlp. Worker
+            mengunduh audio terbaik lalu memprosesnya seperti unggahan biasa.
+          </p>
+        </div>
+      )}
+
       {/* Dropzone */}
+      {mode === 'upload' && (
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -281,6 +359,7 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
           </div>
         )}
       </div>
+      )}
 
       {/* Preferences */}
       <div className="mt-6 grid gap-5 md:grid-cols-2">
@@ -371,7 +450,10 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
         <div className="mt-5 rounded-xl border border-studio-border bg-studio-elevated p-4">
           <div className="mb-2 flex items-center justify-between text-xs">
             <span className="font-medium text-zinc-200">
-              {uploadStage === 'creating' && 'Menyiapkan Presigned Upload URL...'}
+              {uploadStage === 'creating' &&
+                (mode === 'url'
+                  ? 'Membuat proyek impor URL...'
+                  : 'Menyiapkan Presigned Upload URL...')}
               {uploadStage === 'uploading' && 'Mengunggah langsung ke Object Storage...'}
               {uploadStage === 'confirming' && 'Memverifikasi file & masuk ke antrean analisis...'}
             </span>
@@ -399,7 +481,7 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
       <div className="mt-6 flex items-center justify-end">
         <button
           type="submit"
-          disabled={!file || isBusy}
+          disabled={mode === 'upload' ? !file || isBusy : isBusy}
           className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-6 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
         >
           {isBusy ? (
@@ -410,7 +492,7 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
           ) : (
             <>
               <Sparkles className="h-4 w-4" />
-              Unggah & Deteksi Highlight
+              {mode === 'url' ? 'Impor & Deteksi Highlight' : 'Unggah & Deteksi Highlight'}
             </>
           )}
         </button>

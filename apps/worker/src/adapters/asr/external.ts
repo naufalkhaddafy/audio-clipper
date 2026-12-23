@@ -1,7 +1,9 @@
 import type { WorkerConfig } from '../../config.js';
+import { ElevenLabsAsrAdapter } from './elevenlabs.js';
 import { GroqAsrAdapter } from './groq.js';
 import type {
   ASRProviderInterface,
+  AsrAdapter,
   AsrTranscribeInput,
   AsrTranscribeResult,
 } from './types.js';
@@ -18,7 +20,7 @@ export interface ExternalAsrOverride {
  * custom proxies) without altering its proven request/response behavior.
  */
 export class ExternalASRProvider implements ASRProviderInterface {
-  private readonly delegate: GroqAsrAdapter;
+  private readonly delegate: AsrAdapter;
 
   get providerName(): string {
     return this.delegate.providerName;
@@ -29,7 +31,10 @@ export class ExternalASRProvider implements ASRProviderInterface {
   }
 
   constructor(config: WorkerConfig, override?: ExternalAsrOverride) {
-    this.delegate = new GroqAsrAdapter(config, override);
+    this.delegate =
+      override?.provider === 'elevenlabs'
+        ? new ElevenLabsAsrAdapter(config, override)
+        : new GroqAsrAdapter(config, override);
   }
 
   async transcribe(input: AsrTranscribeInput): Promise<AsrTranscribeResult> {

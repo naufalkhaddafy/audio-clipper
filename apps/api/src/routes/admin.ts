@@ -211,9 +211,11 @@ export function registerAdminRoutes(
       const activeAsrProvider: AsrProviderType =
         asrSelection === 'faster-whisper'
           ? 'faster-whisper'
-          : row.asr_provider === 'openai-compatible'
-            ? 'openai-compatible'
-            : 'groq';
+          : row.asr_provider === 'elevenlabs'
+            ? 'elevenlabs'
+            : row.asr_provider === 'openai-compatible'
+              ? 'openai-compatible'
+              : 'groq';
       const asrReady =
         asrSelection === 'faster-whisper'
           ? Boolean(row.allow_self_hosted_asr)

@@ -8,6 +8,7 @@ import {
   MEDIA_LIMITS,
   QUEUE_NAMES,
   STORAGE_KEYS,
+  checkRemoteMediaUrl,
   type AsrProviderSnapshot,
   type CreateProjectResponseDTO,
   type HighlightDTO,
@@ -46,6 +47,8 @@ interface ProjectRow {
   expires_at: Date;
   processed_at: Date | null;
   has_transcript?: boolean;
+  source_url?: string | null;
+  source_kind?: 'upload' | 'url';
   created_at: Date;
   updated_at: Date;
 }
@@ -90,6 +93,8 @@ function mapProjectRow(row: ProjectRow): ProjectDTO {
     expiresAt: row.expires_at.toISOString(),
     processedAt: row.processed_at ? row.processed_at.toISOString() : null,
     hasTranscript: row.has_transcript,
+    sourceKind: row.source_kind ?? 'upload',
+    sourceUrl: row.source_url ?? null,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -117,6 +122,79 @@ function mapHighlightRow(row: HighlightRow): HighlightDTO {
     updatedAt: row.updated_at.toISOString(),
   };
 }
+
+async function buildAsrSnapshot(
+  pool: DbPool,
+  config: AppConfig,
+  user: { id: string; asrSelection: 'external' | 'faster-whisper' },
+  language: ProjectLanguage,
+): Promise<AsrProviderSnapshot> {
+  if (user.asrSelection === 'faster-whisper') {
+    const sysRes = await pool.query<{ faster_whisper_model: string }>(
+      `SELECT faster_whisper_model FROM system_ai_settings WHERE id = 1 LIMIT 1`,
+    );
+    return {
+      selection: 'faster-whisper',
+      provider: 'faster-whisper',
+      model: sysRes.rows[0]?.faster_whisper_model ?? config.FASTER_WHISPER_MODEL,
+      languageMode: language,
+    };
+  }
+
+  const userAiRes = await pool.query<{ asr_provider: string; asr_model: string }>(
+    `SELECT asr_provider, asr_model FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
+    [user.id],
+  );
+  const uAi = userAiRes.rows[0];
+  return {
+    selection: 'external',
+    provider:
+      uAi?.asr_provider === 'elevenlabs'
+        ? 'elevenlabs'
+        : uAi?.asr_provider === 'openai-compatible'
+          ? 'openai-compatible'
+          : 'groq',
+    model: uAi?.asr_model ?? 'whisper-large-v3-turbo',
+    languageMode: language,
+  };
+}
+
+function deriveTitleFromUrl(input: URL): string {
+  const last = input.pathname.split('/').filter(Boolean).pop() ?? '';
+  const cleaned = decodeURIComponent(last)
+    .replace(/\.[a-z0-9]{1,5}$/i, '')
+    .replace(/[-_]+/g, ' ')
+    .trim();
+  return (cleaned || input.hostname).slice(0, 160);
+}
+
+const createProjectFromUrlSchema = z
+  .object({
+    url: z.string().trim().min(1).max(2048),
+    title: z.string().trim().min(1).max(160).optional(),
+    language: z.enum(['id', 'en', 'ar', 'auto', 'mixed']).default('auto'),
+    targetClipMinSec: z
+      .number()
+      .int()
+      .min(MEDIA_LIMITS.MIN_CLIP_DURATION_SECONDS)
+      .max(MEDIA_LIMITS.MAX_CLIP_DURATION_SECONDS)
+      .default(MEDIA_LIMITS.DEFAULT_CLIP_MIN_SECONDS),
+    targetClipMaxSec: z
+      .number()
+      .int()
+      .min(MEDIA_LIMITS.MIN_CLIP_DURATION_SECONDS)
+      .max(MEDIA_LIMITS.MAX_CLIP_DURATION_SECONDS)
+      .default(MEDIA_LIMITS.DEFAULT_CLIP_MAX_SECONDS),
+  })
+  .superRefine((data, ctx) => {
+    if (data.targetClipMaxSec < data.targetClipMinSec) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['targetClipMaxSec'],
+        message: 'targetClipMaxSec must be greater than or equal to targetClipMinSec.',
+      });
+    }
+  });
 
 const uuidParamSchema = z.object({
   id: z.string().uuid(),
@@ -249,30 +327,7 @@ export function registerProjectRoutes(
     const expiresAt = new Date(Date.now() + config.RETENTION_DAYS * 24 * 60 * 60 * 1000);
 
     // Snapshot non-secret ASR provider choice so queued/retrying jobs stay pinned.
-    let asrSnapshot: AsrProviderSnapshot;
-    if (user.asrSelection === 'faster-whisper') {
-      const sysRes = await pool.query<{ faster_whisper_model: string }>(
-        `SELECT faster_whisper_model FROM system_ai_settings WHERE id = 1 LIMIT 1`,
-      );
-      asrSnapshot = {
-        selection: 'faster-whisper',
-        provider: 'faster-whisper',
-        model: sysRes.rows[0]?.faster_whisper_model ?? config.FASTER_WHISPER_MODEL,
-        languageMode: data.language,
-      };
-    } else {
-      const userAiRes = await pool.query<{ asr_provider: string; asr_model: string }>(
-        `SELECT asr_provider, asr_model FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
-        [user.id],
-      );
-      const uAi = userAiRes.rows[0];
-      asrSnapshot = {
-        selection: 'external',
-        provider: uAi?.asr_provider === 'openai-compatible' ? 'openai-compatible' : 'groq',
-        model: uAi?.asr_model ?? 'whisper-large-v3-turbo',
-        languageMode: data.language,
-      };
-    }
+    const asrSnapshot = await buildAsrSnapshot(pool, config, user, data.language);
 
     const insertResult = await pool.query<ProjectRow>(
       `INSERT INTO projects (
@@ -343,6 +398,101 @@ export function registerProjectRoutes(
     };
 
     return reply.code(201).send(response);
+  });
+
+  /**
+   * 1b) Create a project by importing audio from a remote URL (yt-dlp).
+   *     The worker downloads the media, re-uploads the original to storage, then
+   *     runs the normal ASR -> LLM -> snap pipeline.
+   */
+  app.post('/api/projects/from-url', { preHandler: requireAuth }, async (request, reply) => {
+    const parsed = createProjectFromUrlSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: 'VALIDATION_ERROR',
+        details: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const user = request.authUser!;
+    if (!user.aiReady) {
+      return reply.code(422).send({
+        error: 'AI_KEY_REQUIRED',
+        message:
+          'Harap lengkapi API key ASR dan LLM di halaman Pengaturan Kunci AI sebelum mengimpor dari URL.',
+      });
+    }
+
+    const checked = checkRemoteMediaUrl(parsed.data.url);
+    if (!checked.ok || !checked.url) {
+      return reply.code(400).send({
+        error: 'INVALID_URL',
+        message: checked.reason ?? 'URL tidak valid atau tidak diizinkan.',
+      });
+    }
+
+    const data = parsed.data;
+    const projectId = randomUUID();
+    const sourceKey = STORAGE_KEYS.sourceAudio(projectId, 'mp3');
+    const expiresAt = new Date(Date.now() + config.RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    const asrSnapshot = await buildAsrSnapshot(pool, config, user, data.language);
+    const title = data.title ?? deriveTitleFromUrl(checked.url);
+
+    const insertResult = await pool.query<ProjectRow>(
+      `INSERT INTO projects (
+         id,
+         user_id,
+         title,
+         original_filename,
+         mime_type,
+         file_size_bytes,
+         language,
+         target_clip_min_sec,
+         target_clip_max_sec,
+         status,
+         progress_percent,
+         status_message,
+         source_storage_key,
+         source_url,
+         source_kind,
+         asr_provider_snapshot,
+         expires_at
+       )
+       VALUES ($1, $2, $3, $4, 'audio/mpeg', 1, $5, $6, $7, 'PREPROCESSING', 5, $8, $9, $10, 'url', $11::jsonb, $12)
+       RETURNING *`,
+      [
+        projectId,
+        user.id,
+        title,
+        'remote-audio',
+        data.language,
+        data.targetClipMinSec,
+        data.targetClipMaxSec,
+        'Menunggu worker mengunduh audio dari URL...',
+        sourceKey,
+        checked.url.toString(),
+        JSON.stringify(asrSnapshot),
+        expiresAt,
+      ],
+    );
+
+    const row = insertResult.rows[0]!;
+    const job = await redis.analyzeQueue.add(
+      'analyze-project',
+      { projectId: row.id, userId: user.id },
+      { jobId: `analyze-${row.id}` },
+    );
+
+    await recordAndPublishEvent(pool, redis.commandClient, {
+      projectId: row.id,
+      queueName: QUEUE_NAMES.ANALYZE,
+      stage: 'PREPROCESSING',
+      progressPercent: 5,
+      message: 'Proyek URL dibuat. Worker akan mengunduh & menganalisis audio.',
+      payload: { jobId: job.id, sourceUrl: checked.url.toString() },
+    });
+
+    return reply.code(201).send({ project: mapProjectRow(row), jobId: job.id });
   });
 
   /**
@@ -780,7 +930,7 @@ export function registerProjectRoutes(
         return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
       }
 
-      const [transcriptResult, highlightsResult, audioUrl, peaksUrl] = await Promise.all([
+      const [transcriptResult, highlightsResult] = await Promise.all([
         pool.query<{
           provider: string;
           model: string;
@@ -799,17 +949,13 @@ export function registerProjectRoutes(
           `SELECT * FROM highlights WHERE project_id = $1 ORDER BY rank ASC`,
           [project.id],
         ),
-        storage.createPresignedGetUrl({
-          key: project.source_storage_key,
-          responseContentType: project.mime_type,
-        }),
-        project.peaks_storage_key
-          ? storage.createPresignedGetUrl({
-              key: project.peaks_storage_key,
-              responseContentType: 'application/json',
-            })
-          : Promise.resolve(null),
       ]);
+
+      // Same-origin media proxy (no reachable object-storage hostname needed).
+      const audioUrl = `/api/projects/${project.id}/media/audio`;
+      const peaksUrl = project.peaks_storage_key
+        ? `/api/projects/${project.id}/media/peaks`
+        : null;
 
       const transcriptRow = transcriptResult.rows[0];
 

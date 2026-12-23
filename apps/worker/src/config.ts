@@ -68,6 +68,11 @@ const envSchema = z.object({
   EXPORT_TRUE_PEAK_DB: z.coerce.number().min(-6).max(0).default(EXPORT_DEFAULTS.TRUE_PEAK_DB),
   EXPORT_LRA: z.coerce.number().min(1).max(20).default(EXPORT_DEFAULTS.LRA),
   EXPORT_FADE_MS: z.coerce.number().int().min(0).max(2000).default(EXPORT_DEFAULTS.FADE_MS),
+
+  // URL import (yt-dlp) — worker downloads remote media before preprocessing.
+  YTDLP_BIN: z.string().min(1).default('yt-dlp'),
+  YTDLP_TIMEOUT_SEC: z.coerce.number().int().min(60).max(14400).default(1800),
+  VIDEO_FONT_NAME: z.string().min(1).default('DejaVu Sans'),
 });
 
 export type WorkerConfig = z.infer<typeof envSchema>;

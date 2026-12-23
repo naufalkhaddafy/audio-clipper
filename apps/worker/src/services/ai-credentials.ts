@@ -244,10 +244,13 @@ export async function resolveUserAiCredentials(
   }
 
   const asrProvider: AsrProviderType =
-    userRow.asr_provider === 'openai-compatible' ||
-    !userRow.asr_base_url.toLowerCase().includes('api.groq.com')
-      ? 'openai-compatible'
-      : 'groq';
+    userRow.asr_provider === 'elevenlabs' ||
+    userRow.asr_base_url.toLowerCase().includes('elevenlabs')
+      ? 'elevenlabs'
+      : userRow.asr_provider === 'openai-compatible' ||
+          !userRow.asr_base_url.toLowerCase().includes('api.groq.com')
+        ? 'openai-compatible'
+        : 'groq';
 
   return {
     asrSelection: {

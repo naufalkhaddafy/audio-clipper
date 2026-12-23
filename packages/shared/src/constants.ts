@@ -45,6 +45,19 @@ export const EXPORT_DEFAULTS = {
   FADE_MS: 150,
 } as const;
 
+/** Vertical short-form video render defaults (1080x1920, MP4/H.264). */
+export const VIDEO_EXPORT_DEFAULTS = {
+  WIDTH: 1080,
+  HEIGHT: 1920,
+  FPS: 30,
+  WAVE_HEIGHT: 700,
+  BG_COLOR: '0x0F1115',
+  WAVE_COLOR: '0xF5B301',
+  FONT_NAME: 'DejaVu Sans',
+  MAX_CAPTION_WORDS: 8,
+  MAX_CAPTION_SEC: 6,
+} as const;
+
 export const SNAP_DEFAULTS = {
   SILENCE_NOISE_DB: -35,
   SILENCE_MIN_DURATION_SEC: 0.3,
@@ -63,7 +76,7 @@ export const STORAGE_KEYS = {
     `projects/${projectId}/derived/asr.${format}`,
   waveformPeaks: (projectId: string): string =>
     `projects/${projectId}/derived/peaks.json`,
-  singleExport: (projectId: string, exportId: string, format: 'mp3' | 'wav'): string =>
+  singleExport: (projectId: string, exportId: string, format: 'mp3' | 'wav' | 'mp4'): string =>
     `projects/${projectId}/exports/${exportId}.${format}`,
   batchExport: (projectId: string, exportId: string): string =>
     `projects/${projectId}/exports/${exportId}.zip`,
@@ -94,6 +107,16 @@ export const ASR_PROVIDER_PRESETS = [
     keyPlaceholder: 'sk-...',
     keyHintUrl: 'https://platform.openai.com/api-keys',
     keyHintLabel: 'Ambil key di OpenAI Platform',
+  },
+  {
+    id: 'elevenlabs',
+    label: 'ElevenLabs Scribe',
+    provider: 'elevenlabs' as const,
+    baseUrl: 'https://api.elevenlabs.io/v1',
+    defaultModel: 'scribe_v1',
+    keyPlaceholder: 'xi-...',
+    keyHintUrl: 'https://elevenlabs.io/app/settings/api-keys',
+    keyHintLabel: 'Ambil key di ElevenLabs',
   },
   {
     id: 'speaches',

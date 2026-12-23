@@ -1,8 +1,9 @@
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { UnrecoverableError } from 'bullmq';
 import type { Redis } from 'ioredis';
 import {
+  MEDIA_LIMITS,
   STORAGE_KEYS,
   type AnalyzeJobPayload,
   type AsrProviderSnapshot,
@@ -29,6 +30,7 @@ import {
 } from '../services/ai-credentials.js';
 import { buildIndexedSegments } from './segmenter.js';
 import { mapAndSnapHighlights } from './snapper.js';
+import { audioMimeForExt, downloadAudioFromUrl } from '../media/ytdlp.js';
 
 interface ProjectDbRow {
   id: string;
@@ -36,6 +38,8 @@ interface ProjectDbRow {
   title: string;
   original_filename: string;
   source_storage_key: string;
+  source_url: string | null;
+  file_size_bytes: string;
   language: ProjectLanguage;
   target_clip_min_sec: number;
   target_clip_max_sec: number;
@@ -75,6 +79,8 @@ export async function runAnalyzePipeline(
        title,
        original_filename,
        source_storage_key,
+       source_url,
+       file_size_bytes,
        language,
        target_clip_min_sec,
        target_clip_max_sec,
@@ -170,9 +176,46 @@ export async function runAnalyzePipeline(
         message: 'Mengunduh audio asli dan memvalidasi metadata...',
       });
 
-      const sourceExt = path.extname(project.source_storage_key).toLowerCase() || '.mp3';
-      const localSourcePath = path.join(jobTempDir, `original${sourceExt}`);
-      await storage.downloadToFile(project.source_storage_key, localSourcePath);
+      let localSourcePath: string;
+      // Only fetch from the remote URL on the very first attempt: a real
+      // download updates file_size_bytes (>1), so retries reuse object storage.
+      if (project.source_url && Number(project.file_size_bytes) <= 1) {
+        // URL import: download remote media via yt-dlp, then re-upload the
+        // original so all downstream exports cut from the full-quality source.
+        const { filePath: downloadedPath } = await downloadAudioFromUrl({
+          url: project.source_url,
+          outputDir: jobTempDir,
+          bin: config.YTDLP_BIN,
+          timeoutSec: config.YTDLP_TIMEOUT_SEC,
+        });
+        const sourceExt = path.extname(downloadedPath).toLowerCase() || '.mp3';
+        localSourcePath = path.join(jobTempDir, `original${sourceExt}`);
+        await rename(downloadedPath, localSourcePath);
+
+        const fileInfo = await stat(localSourcePath);
+        if (fileInfo.size > MEDIA_LIMITS.MAX_UPLOAD_BYTES) {
+          throw new UnrecoverableError(
+            `Audio hasil unduhan (${fileInfo.size} byte) melebihi batas ${MEDIA_LIMITS.MAX_UPLOAD_BYTES} byte.`,
+          );
+        }
+
+        const sourceKey = STORAGE_KEYS.sourceAudio(projectId, sourceExt);
+        const contentType = audioMimeForExt(sourceExt);
+        await storage.uploadFile({ key: sourceKey, filePath: localSourcePath, contentType });
+        await pool.query(
+          `UPDATE projects
+           SET source_storage_key = $1,
+               file_size_bytes = $2,
+               mime_type = $3,
+               original_filename = $4
+           WHERE id = $5`,
+          [sourceKey, fileInfo.size, contentType, path.basename(localSourcePath), projectId],
+        );
+      } else {
+        const sourceExt = path.extname(project.source_storage_key).toLowerCase() || '.mp3';
+        localSourcePath = path.join(jobTempDir, `original${sourceExt}`);
+        await storage.downloadToFile(project.source_storage_key, localSourcePath);
+      }
 
       let audioMeta;
       try {

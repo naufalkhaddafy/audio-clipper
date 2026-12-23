@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
@@ -7,6 +8,14 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { AppConfig } from './config.js';
+
+export interface ObjectStream {
+  body: Readable;
+  contentLength: number | null;
+  contentType: string | null;
+  contentRange: string | null;
+  acceptRanges: string | null;
+}
 
 export interface StorageService {
   createPresignedPutUrl: (params: {
@@ -21,6 +30,7 @@ export interface StorageService {
     responseContentType?: string;
     expiresInSeconds?: number;
   }) => Promise<string>;
+  getObjectStream: (params: { key: string; range?: string }) => Promise<ObjectStream | null>;
   headObject: (key: string) => Promise<{ contentLength: number; contentType?: string } | null>;
   deleteObjects: (keys: string[]) => Promise<void>;
 }
@@ -77,6 +87,33 @@ export function createStorageService(config: AppConfig): StorageService {
       return getSignedUrl(publicClient, command, {
         expiresIn: expiresInSeconds ?? config.PRESIGNED_GET_TTL_SECONDS,
       });
+    },
+
+    async getObjectStream({ key, range }) {
+      try {
+        const response = await internalClient.send(
+          new GetObjectCommand({
+            Bucket: config.S3_BUCKET,
+            Key: key,
+            ...(range ? { Range: range } : {}),
+          }),
+        );
+        if (!response.Body) return null;
+        return {
+          body: response.Body as Readable,
+          contentLength: response.ContentLength ?? null,
+          contentType: response.ContentType ?? null,
+          contentRange: response.ContentRange ?? null,
+          acceptRanges: response.AcceptRanges ?? null,
+        };
+      } catch (err: unknown) {
+        const statusCode =
+          typeof err === 'object' && err !== null && '$metadata' in err
+            ? (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
+            : undefined;
+        if (statusCode === 404) return null;
+        throw err;
+      }
     },
 
     async headObject(key) {

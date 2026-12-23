@@ -13,14 +13,14 @@ const MAX_GROQ_CHUNK_BYTES = 24 * 1024 * 1024;
 const MAX_GROQ_CHUNK_DURATION_SECONDS = 15 * 60;
 const CHUNK_DURATION_SECONDS = 12 * 60;
 
-interface GroqWord {
+export interface GroqWord {
   word: string;
   start: number;
   end: number;
   probability?: number;
 }
 
-interface GroqVerboseResponse {
+export interface GroqVerboseResponse {
   text?: string;
   language?: string;
   duration?: number;
@@ -35,8 +35,8 @@ interface GroqVerboseResponse {
 export class GroqAsrAdapter implements AsrAdapter {
   readonly providerName: string;
   readonly modelName: string;
-  private readonly apiKey: string;
-  private readonly baseUrl: string;
+  protected readonly apiKey: string;
+  protected readonly baseUrl: string;
 
   constructor(
     config: WorkerConfig,
@@ -151,7 +151,7 @@ export class GroqAsrAdapter implements AsrAdapter {
     };
   }
 
-  private async transcribeSingleFile(
+  protected async transcribeSingleFile(
     filePath: string,
     format: 'mp3' | 'ogg',
     language: ProjectLanguage,

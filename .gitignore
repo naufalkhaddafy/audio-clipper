@@ -31,3 +31,6 @@ temp/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local compose override (network wiring for NPM)
+docker-compose.override.yml

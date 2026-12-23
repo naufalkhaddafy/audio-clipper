@@ -426,7 +426,7 @@ export function EditorWorkspace({ initialData, user }: EditorWorkspaceProps) {
           </aside>
 
           {/* Right: Waveform editor + Synced transcript */}
-          <section className="space-y-6 lg:col-span-8 xl:col-span-8">
+          <section className="min-w-0 space-y-6 lg:col-span-8 xl:col-span-8">
             {activeHighlight ? (
               <>
                 <WaveformEditor

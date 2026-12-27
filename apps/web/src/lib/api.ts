@@ -143,11 +143,52 @@ export async function saveAiSettings(payload: {
   return data.settings;
 }
 
-export async function revealLlmKey(): Promise<string> {
+export async function revealLlmKey(keyId?: string): Promise<string> {
   const data = await apiFetch<{ apiKey: string }>('/api/settings/ai/llm/reveal', {
     method: 'POST',
+    body: JSON.stringify(keyId ? { keyId } : {}),
   });
   return data.apiKey;
+}
+
+export async function createLlmKey(payload: {
+  label?: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  activate?: boolean;
+}): Promise<AiSettingsDTO> {
+  const data = await apiFetch<{ settings: AiSettingsDTO }>('/api/settings/ai/llm/keys', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.settings;
+}
+
+export async function updateLlmKey(
+  id: string,
+  payload: { label?: string; baseUrl?: string; model?: string; apiKey?: string },
+): Promise<AiSettingsDTO> {
+  const data = await apiFetch<{ settings: AiSettingsDTO }>(`/api/settings/ai/llm/keys/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.settings;
+}
+
+export async function activateLlmKey(id: string): Promise<AiSettingsDTO> {
+  const data = await apiFetch<{ settings: AiSettingsDTO }>(
+    `/api/settings/ai/llm/keys/${id}/activate`,
+    { method: 'POST' },
+  );
+  return data.settings;
+}
+
+export async function deleteLlmKey(id: string): Promise<AiSettingsDTO> {
+  const data = await apiFetch<{ settings: AiSettingsDTO }>(`/api/settings/ai/llm/keys/${id}`, {
+    method: 'DELETE',
+  });
+  return data.settings;
 }
 
 export async function deleteAiKey(target: AiProviderTarget): Promise<AiSettingsDTO> {
@@ -159,6 +200,7 @@ export async function deleteAiKey(target: AiProviderTarget): Promise<AiSettingsD
 
 export async function testAiSettings(payload: {
   target: AiProviderTarget;
+  keyId?: string;
   baseUrl?: string;
   model?: string;
   apiKey?: string;

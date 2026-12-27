@@ -281,8 +281,22 @@ export interface AiSettingsDTO {
     keyHint: string | null;
     verifiedAt: string | null;
   };
+  /** All saved LLM keys for this user; one of them is the active key. */
+  llmKeys: LlmKeyDTO[];
+  activeLlmKeyId: string | null;
   aiReady: boolean;
   updatedAt: string | null;
+}
+
+export interface LlmKeyDTO {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  keyHint: string;
+  verifiedAt: string | null;
+  isActive: boolean;
+  createdAt: string;
 }
 
 export interface AiTestResultDTO {

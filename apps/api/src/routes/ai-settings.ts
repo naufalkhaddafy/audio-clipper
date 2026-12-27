@@ -6,6 +6,7 @@ import type {
   AsrProviderType,
   AsrSelectionMode,
   FasterWhisperLanguage,
+  LlmKeyDTO,
   SelfHostedAsrPublicInfoDTO,
 } from '@clipper/shared';
 import type { DbPool } from '../db.js';
@@ -70,6 +71,7 @@ function inferAsrProvider(
 
 const testSettingsSchema = z.object({
   target: z.enum(['asr', 'llm']),
+  keyId: z.string().uuid().optional(),
   baseUrl: z.string().trim().url('URL Base tidak valid.').optional(),
   model: z.string().trim().min(1).max(160).optional(),
   apiKey: z.string().trim().max(400).optional(),
@@ -77,6 +79,23 @@ const testSettingsSchema = z.object({
 
 const targetParamSchema = z.object({
   target: z.enum(['asr', 'llm']),
+});
+
+const llmKeyParamsSchema = z.object({ id: z.string().uuid() });
+
+const llmKeyCreateSchema = z.object({
+  label: z.string().trim().min(1, 'Label key wajib diisi.').max(80).optional(),
+  baseUrl: z.string().trim().url('URL Base LLM tidak valid.'),
+  model: z.string().trim().min(1, 'Nama model wajib diisi.').max(160),
+  apiKey: z.string().trim().min(1, 'API key wajib diisi.').max(400),
+  activate: z.boolean().optional(),
+});
+
+const llmKeyUpdateSchema = z.object({
+  label: z.string().trim().min(1).max(80).optional(),
+  baseUrl: z.string().trim().url('URL Base LLM tidak valid.').optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+  apiKey: z.string().trim().min(1).max(400).optional(),
 });
 
 async function getSelfHostedAsrPublicInfo(
@@ -123,9 +142,78 @@ async function getSelfHostedAsrPublicInfo(
   };
 }
 
+interface LlmKeyRow {
+  id: string;
+  user_id: string;
+  label: string;
+  base_url: string;
+  model: string;
+  api_key_enc: string;
+  key_hint: string;
+  verified_at: Date | null;
+  is_active: boolean;
+  created_at: Date;
+}
+
+function mapLlmKeyRow(row: LlmKeyRow): LlmKeyDTO {
+  return {
+    id: row.id,
+    label: row.label,
+    baseUrl: row.base_url,
+    model: row.model,
+    keyHint: row.key_hint,
+    verifiedAt: row.verified_at ? row.verified_at.toISOString() : null,
+    isActive: row.is_active,
+    createdAt: row.created_at.toISOString(),
+  };
+}
+
+async function loadLlmKeys(pool: DbPool, userId: string): Promise<LlmKeyRow[]> {
+  const res = await pool.query<LlmKeyRow>(
+    `SELECT id, user_id, label, base_url, model, api_key_enc, key_hint,
+            verified_at, is_active, created_at
+     FROM user_llm_keys
+     WHERE user_id = $1
+     ORDER BY is_active DESC, created_at DESC`,
+    [userId],
+  );
+  return res.rows;
+}
+
+/**
+ * Copies the active entry of `user_llm_keys` into the legacy single-key columns
+ * on `user_ai_settings` so the worker / auth / admin readers keep working.
+ * With no active key the legacy columns are cleared.
+ */
+async function mirrorActiveLlmKey(pool: DbPool, userId: string): Promise<void> {
+  await pool.query(
+    `UPDATE user_ai_settings s
+     SET llm_base_url = k.base_url,
+         llm_model = k.model,
+         llm_api_key_enc = k.api_key_enc,
+         llm_key_hint = k.key_hint,
+         llm_verified_at = k.verified_at
+     FROM user_llm_keys k
+     WHERE s.user_id = $1 AND k.user_id = s.user_id AND k.is_active`,
+    [userId],
+  );
+  await pool.query(
+    `UPDATE user_ai_settings s
+     SET llm_api_key_enc = NULL,
+         llm_key_hint = NULL,
+         llm_verified_at = NULL
+     WHERE s.user_id = $1
+       AND NOT EXISTS (
+         SELECT 1 FROM user_llm_keys k WHERE k.user_id = s.user_id AND k.is_active
+       )`,
+    [userId],
+  );
+}
+
 function mapSettingsRow(
   row: AiSettingsRow | undefined,
   selfHostedAsr: SelfHostedAsrPublicInfoDTO,
+  llmKeys: LlmKeyRow[] = [],
 ): AiSettingsDTO {
   const hasAsrKey = Boolean(row?.asr_api_key_enc);
   const hasLlmKey = Boolean(row?.llm_api_key_enc);
@@ -156,6 +244,8 @@ function mapSettingsRow(
       keyHint: hasLlmKey ? (row?.llm_key_hint ?? '••••') : null,
       verifiedAt: row?.llm_verified_at ? row.llm_verified_at.toISOString() : null,
     },
+    llmKeys: llmKeys.map(mapLlmKeyRow),
+    activeLlmKeyId: llmKeys.find((k) => k.is_active)?.id ?? null,
     aiReady: hasLlmKey && asrReady,
     updatedAt: row?.updated_at ? row.updated_at.toISOString() : null,
   };
@@ -262,21 +352,33 @@ export function registerAiSettingsRoutes(
   const { pool, config } = deps;
   const requireAuth = createRequireAuth(pool, config);
 
+  const loadSettingsPayload = async (userId: string) => {
+    const [result, selfHostedAsr, llmKeys] = await Promise.all([
+      pool.query<AiSettingsRow>(`SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`, [
+        userId,
+      ]),
+      getSelfHostedAsrPublicInfo(pool, config),
+      loadLlmKeys(pool, userId),
+    ]);
+    return { settings: mapSettingsRow(result.rows[0], selfHostedAsr, llmKeys) };
+  };
+
   /**
    * GET /api/settings/ai — Returns masked BYOK configuration (never plaintext keys).
    */
   app.get('/api/settings/ai', { preHandler: requireAuth }, async (request, reply) => {
     const user = request.authUser!;
-    const [result, selfHostedAsr] = await Promise.all([
+    const [result, selfHostedAsr, llmKeys] = await Promise.all([
       pool.query<AiSettingsRow>(
         `SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
         [user.id],
       ),
       getSelfHostedAsrPublicInfo(pool, config),
+      loadLlmKeys(pool, user.id),
     ]);
 
     return reply.send({
-      settings: mapSettingsRow(result.rows[0], selfHostedAsr),
+      settings: mapSettingsRow(result.rows[0], selfHostedAsr, llmKeys),
     });
   });
 
@@ -287,11 +389,24 @@ export function registerAiSettingsRoutes(
    */
   app.post('/api/settings/ai/llm/reveal', { preHandler: requireAuth }, async (request, reply) => {
     const user = request.authUser!;
-    const result = await pool.query<{ llm_api_key_enc: string | null }>(
-      `SELECT llm_api_key_enc FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
-      [user.id],
-    );
-    const enc = result.rows[0]?.llm_api_key_enc;
+    const parsed = z.object({ keyId: z.string().uuid().optional() }).safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'INVALID_KEY_ID' });
+
+    let enc: string | null | undefined;
+    if (parsed.data.keyId) {
+      const res = await pool.query<{ api_key_enc: string | null }>(
+        `SELECT api_key_enc FROM user_llm_keys WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [parsed.data.keyId, user.id],
+      );
+      enc = res.rows[0]?.api_key_enc;
+    } else {
+      const res = await pool.query<{ llm_api_key_enc: string | null }>(
+        `SELECT llm_api_key_enc FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
+        [user.id],
+      );
+      enc = res.rows[0]?.llm_api_key_enc;
+    }
+
     if (!enc) {
       return reply.code(404).send({
         error: 'LLM_KEY_MISSING',
@@ -307,6 +422,195 @@ export function registerAiSettingsRoutes(
       });
     }
   });
+
+  /**
+   * POST /api/settings/ai/llm/keys — Save an additional LLM API key.
+   * `activate: true` (or the first key for this user) makes it the active one.
+   */
+  app.post('/api/settings/ai/llm/keys', { preHandler: requireAuth }, async (request, reply) => {
+    const parsed = llmKeyCreateSchema.safeParse(request.body);
+    if (!parsed.success) {
+      const firstError = Object.values(parsed.error.flatten().fieldErrors).flat()[0];
+      return reply.code(400).send({
+        error: 'VALIDATION_ERROR',
+        message: firstError ?? 'Data key LLM tidak valid.',
+      });
+    }
+
+    const user = request.authUser!;
+    const { baseUrl, model, apiKey } = parsed.data;
+    const existing = await loadLlmKeys(pool, user.id);
+    const hasActive = existing.some((k) => k.is_active);
+    const activate = parsed.data.activate ?? !hasActive;
+    const label = parsed.data.label ?? model;
+
+    const inserted = await pool.query<{ id: string }>(
+      `INSERT INTO user_llm_keys (user_id, label, base_url, model, api_key_enc, key_hint, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, FALSE)
+       RETURNING id`,
+      [
+        user.id,
+        label,
+        baseUrl,
+        model,
+        encryptSecret(apiKey, config.BYOK_ENCRYPTION_KEY),
+        maskApiKey(apiKey),
+      ],
+    );
+
+    await pool.query(
+      `INSERT INTO user_ai_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`,
+      [user.id],
+    );
+
+    if (activate) {
+      await pool.query(
+        `UPDATE user_llm_keys SET is_active = (id = $2) WHERE user_id = $1`,
+        [user.id, inserted.rows[0]!.id],
+      );
+    }
+    await mirrorActiveLlmKey(pool, user.id);
+
+    const [result, selfHostedAsr, llmKeys] = await Promise.all([
+      pool.query<AiSettingsRow>(`SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`, [
+        user.id,
+      ]),
+      getSelfHostedAsrPublicInfo(pool, config),
+      loadLlmKeys(pool, user.id),
+    ]);
+
+    return reply.code(201).send({
+      settings: mapSettingsRow(result.rows[0], selfHostedAsr, llmKeys),
+    });
+  });
+
+  /**
+   * PATCH /api/settings/ai/llm/keys/:id — Edit label/base/model and optionally
+   * replace the stored secret of one of the caller's LLM keys.
+   */
+  app.patch(
+    '/api/settings/ai/llm/keys/:id',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const params = llmKeyParamsSchema.safeParse(request.params);
+      const parsed = llmKeyUpdateSchema.safeParse(request.body);
+      if (!params.success) return reply.code(400).send({ error: 'INVALID_KEY_ID' });
+      if (!parsed.success) {
+        const firstError = Object.values(parsed.error.flatten().fieldErrors).flat()[0];
+        return reply.code(400).send({
+          error: 'VALIDATION_ERROR',
+          message: firstError ?? 'Data key LLM tidak valid.',
+        });
+      }
+
+      const user = request.authUser!;
+      const { label, baseUrl, model, apiKey } = parsed.data;
+      const updated = await pool.query<{ id: string }>(
+        `UPDATE user_llm_keys
+         SET label = COALESCE($3, label),
+             base_url = COALESCE($4, base_url),
+             model = COALESCE($5, model),
+             api_key_enc = COALESCE($6, api_key_enc),
+             key_hint = COALESCE($7, key_hint),
+             verified_at = CASE
+               WHEN $6 IS NOT NULL OR $4 IS NOT NULL OR $5 IS NOT NULL THEN NULL
+               ELSE verified_at
+             END
+         WHERE id = $1 AND user_id = $2
+         RETURNING id`,
+        [
+          params.data.id,
+          user.id,
+          label ?? null,
+          baseUrl ?? null,
+          model ?? null,
+          apiKey ? encryptSecret(apiKey, config.BYOK_ENCRYPTION_KEY) : null,
+          apiKey ? maskApiKey(apiKey) : null,
+        ],
+      );
+      if (updated.rowCount === 0) {
+        return reply.code(404).send({ error: 'KEY_NOT_FOUND' });
+      }
+
+      await mirrorActiveLlmKey(pool, user.id);
+
+      const [result, selfHostedAsr, llmKeys] = await Promise.all([
+        pool.query<AiSettingsRow>(`SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`, [
+          user.id,
+        ]),
+        getSelfHostedAsrPublicInfo(pool, config),
+        loadLlmKeys(pool, user.id),
+      ]);
+      return reply.send({ settings: mapSettingsRow(result.rows[0], selfHostedAsr, llmKeys) });
+    },
+  );
+
+  /**
+   * POST /api/settings/ai/llm/keys/:id/activate — Make one stored key active.
+   * Exactly one active key per user is enforced by a partial unique index.
+   */
+  app.post(
+    '/api/settings/ai/llm/keys/:id/activate',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const params = llmKeyParamsSchema.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: 'INVALID_KEY_ID' });
+
+      const user = request.authUser!;
+      const exists = await pool.query<{ id: string }>(
+        `SELECT id FROM user_llm_keys WHERE id = $1 AND user_id = $2 LIMIT 1`,
+        [params.data.id, user.id],
+      );
+      if (exists.rowCount === 0) return reply.code(404).send({ error: 'KEY_NOT_FOUND' });
+
+      await pool.query(`UPDATE user_llm_keys SET is_active = FALSE WHERE user_id = $1`, [user.id]);
+      await pool.query(
+        `UPDATE user_llm_keys SET is_active = TRUE WHERE id = $1 AND user_id = $2`,
+        [params.data.id, user.id],
+      );
+      await mirrorActiveLlmKey(pool, user.id);
+
+      const [result, selfHostedAsr, llmKeys] = await Promise.all([
+        pool.query<AiSettingsRow>(`SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`, [
+          user.id,
+        ]),
+        getSelfHostedAsrPublicInfo(pool, config),
+        loadLlmKeys(pool, user.id),
+      ]);
+      return reply.send({ settings: mapSettingsRow(result.rows[0], selfHostedAsr, llmKeys) });
+    },
+  );
+
+  /**
+   * DELETE /api/settings/ai/llm/keys/:id — Remove one stored LLM key.
+   * Deleting the active key leaves no active key (nothing silently promoted).
+   */
+  app.delete(
+    '/api/settings/ai/llm/keys/:id',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const params = llmKeyParamsSchema.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: 'INVALID_KEY_ID' });
+
+      const user = request.authUser!;
+      const deleted = await pool.query(
+        `DELETE FROM user_llm_keys WHERE id = $1 AND user_id = $2`,
+        [params.data.id, user.id],
+      );
+      if (deleted.rowCount === 0) return reply.code(404).send({ error: 'KEY_NOT_FOUND' });
+
+      await mirrorActiveLlmKey(pool, user.id);
+
+      const [result, selfHostedAsr, llmKeys] = await Promise.all([
+        pool.query<AiSettingsRow>(`SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`, [
+          user.id,
+        ]),
+        getSelfHostedAsrPublicInfo(pool, config),
+        loadLlmKeys(pool, user.id),
+      ]);
+      return reply.send({ settings: mapSettingsRow(result.rows[0], selfHostedAsr, llmKeys) });
+    },
+  );
 
   /**
    * PUT /api/settings/ai — Save/update encrypted BYOK settings.
@@ -382,6 +686,46 @@ export function registerAiSettingsRoutes(
         ? null
         : (existing?.llm_verified_at ?? null);
 
+    // Keep the multi-key table in sync: a key saved through the legacy form
+    // becomes the user's active entry (creating or updating the active row).
+    const activeKey = await pool.query<{ id: string }>(
+      `SELECT id FROM user_llm_keys WHERE user_id = $1 AND is_active LIMIT 1`,
+      [user.id],
+    );
+    const activeId = activeKey.rows[0]?.id ?? null;
+    if (nextLlmKeyEnc) {
+      if (activeId) {
+        await pool.query(
+          `UPDATE user_llm_keys
+              SET base_url = $2, model = $3, api_key_enc = $4, key_hint = $5, verified_at = $6
+            WHERE id = $1`,
+          [activeId, nextLlmBaseUrl, nextLlmModel, nextLlmKeyEnc, nextLlmHint, nextLlmVerified],
+        );
+      } else {
+        await pool.query(
+          `INSERT INTO user_llm_keys
+             (user_id, label, base_url, model, api_key_enc, key_hint, verified_at, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)`,
+          [
+            user.id,
+            nextLlmModel,
+            nextLlmBaseUrl,
+            nextLlmModel,
+            nextLlmKeyEnc,
+            nextLlmHint ?? '••••',
+            nextLlmVerified,
+          ],
+        );
+      }
+    } else if (activeId) {
+      await pool.query(
+        `UPDATE user_llm_keys
+            SET base_url = $2, model = $3, verified_at = $4
+          WHERE id = $1`,
+        [activeId, nextLlmBaseUrl, nextLlmModel, nextLlmVerified],
+      );
+    }
+
     const upsertResult = await pool.query<AiSettingsRow>(
       `INSERT INTO user_ai_settings (
          user_id,
@@ -432,7 +776,11 @@ export function registerAiSettingsRoutes(
     );
 
     return reply.send({
-      settings: mapSettingsRow(upsertResult.rows[0], selfHostedAsr),
+      settings: mapSettingsRow(
+        upsertResult.rows[0],
+        selfHostedAsr,
+        await loadLlmKeys(pool, user.id),
+      ),
     });
   });
 
@@ -464,8 +812,19 @@ export function registerAiSettingsRoutes(
         getSelfHostedAsrPublicInfo(pool, config),
       ]);
 
+      if (params.data.target === 'llm') {
+        // Legacy single-key delete clears the active key from the multi-key table too.
+        await pool.query(`DELETE FROM user_llm_keys WHERE user_id = $1 AND is_active`, [
+          user.id,
+        ]);
+      }
+
       return reply.send({
-        settings: mapSettingsRow(result.rows[0], selfHostedAsr),
+        settings: mapSettingsRow(
+          result.rows[0],
+          selfHostedAsr,
+          await loadLlmKeys(pool, user.id),
+        ),
       });
     },
   );
@@ -487,7 +846,7 @@ export function registerAiSettingsRoutes(
       }
 
       const user = request.authUser!;
-      const { target } = parsed.data;
+      const { target, keyId } = parsed.data;
 
       const existingResult = await pool.query<AiSettingsRow>(
         `SELECT * FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
@@ -496,22 +855,38 @@ export function registerAiSettingsRoutes(
       const existing = existingResult.rows[0];
 
       const isAsr = target === 'asr';
+
+      // Testing a specific saved multi-key entry: read that row instead of the mirror.
+      let keyRow: LlmKeyRow | null = null;
+      if (!isAsr && keyId) {
+        const keyRes = await pool.query<LlmKeyRow>(
+          `SELECT id, user_id, label, base_url, model, api_key_enc, key_hint,
+                  verified_at, is_active, created_at
+           FROM user_llm_keys WHERE id = $1 AND user_id = $2 LIMIT 1`,
+          [keyId, user.id],
+        );
+        keyRow = keyRes.rows[0] ?? null;
+        if (!keyRow) return reply.code(404).send({ error: 'KEY_NOT_FOUND' });
+      }
+
       const baseUrl =
         parsed.data.baseUrl ??
         (isAsr
           ? (existing?.asr_base_url ?? DEFAULT_ASR_BASE_URL)
-          : (existing?.llm_base_url ?? DEFAULT_LLM_BASE_URL));
+          : (keyRow?.base_url ?? existing?.llm_base_url ?? DEFAULT_LLM_BASE_URL));
       const model =
         parsed.data.model ??
         (isAsr
           ? (existing?.asr_model ?? DEFAULT_ASR_MODEL)
-          : (existing?.llm_model ?? DEFAULT_LLM_MODEL));
+          : (keyRow?.model ?? existing?.llm_model ?? DEFAULT_LLM_MODEL));
 
       const rawCandidate = parsed.data.apiKey?.trim() ?? '';
       let apiKeyToTest = rawCandidate;
 
       if (!apiKeyToTest) {
-        const storedEnc = isAsr ? existing?.asr_api_key_enc : existing?.llm_api_key_enc;
+        const storedEnc = isAsr
+          ? existing?.asr_api_key_enc
+          : (keyRow?.api_key_enc ?? existing?.llm_api_key_enc);
         if (!storedEnc) {
           return reply.code(400).send({
             error: 'API_KEY_MISSING',
@@ -531,11 +906,29 @@ export function registerAiSettingsRoutes(
 
       // Mark verified timestamp when testing the currently saved key.
       if (outcome.ok && !rawCandidate && existing) {
-        const col = isAsr ? 'asr_verified_at' : 'llm_verified_at';
-        await pool.query(
-          `UPDATE user_ai_settings SET ${col} = NOW() WHERE user_id = $1`,
-          [user.id],
-        );
+        if (isAsr) {
+          await pool.query(
+            `UPDATE user_ai_settings SET asr_verified_at = NOW() WHERE user_id = $1`,
+            [user.id],
+          );
+        } else {
+          await pool.query(
+            `UPDATE user_ai_settings SET llm_verified_at = NOW() WHERE user_id = $1`,
+            [user.id],
+          );
+          await pool.query(
+            `UPDATE user_llm_keys
+                SET verified_at = NOW()
+              WHERE user_id = $1 AND is_active = TRUE`,
+            [user.id],
+          );
+        }
+        if (keyRow) {
+          await pool.query(
+            `UPDATE user_llm_keys SET verified_at = NOW() WHERE id = $1 AND user_id = $2`,
+            [keyRow.id, user.id],
+          );
+        }
       }
 
       const result: AiTestResultDTO = {

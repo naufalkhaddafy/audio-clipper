@@ -30,7 +30,10 @@ import {
 } from 'lucide-react';
 import { Header } from '@/components/Header';
 import {
+  activateLlmKey,
+  createLlmKey,
   deleteAiKey,
+  deleteLlmKey,
   getAiSettings,
   getCurrentUser,
   revealLlmKey,
@@ -60,6 +63,8 @@ export default function AiSettingsPage() {
   const [llmApiKey, setLlmApiKey] = useState('');
   const [showLlmKey, setShowLlmKey] = useState(false);
   const [revealing, setRevealing] = useState(false);
+  const [llmKeyLabel, setLlmKeyLabel] = useState('');
+  const [keyBusy, setKeyBusy] = useState<string | null>(null);
 
   // Action feedback
   const [saving, setSaving] = useState<'asr' | 'llm' | null>(null);
@@ -228,6 +233,99 @@ export default function AiSettingsPage() {
       });
     } finally {
       setRevealing(false);
+    }
+  };
+
+  const handleAddLlmKey = async () => {
+    setFeedback(null);
+    setKeyBusy('add');
+    try {
+      if (!llmApiKey.trim()) {
+        throw new Error('Isi API key dulu untuk menambah key baru.');
+      }
+      const updated = await createLlmKey({
+        label: llmKeyLabel.trim() || llmModel.trim() || 'LLM Key',
+        baseUrl: llmBaseUrl.trim(),
+        model: llmModel.trim(),
+        apiKey: llmApiKey.trim(),
+        activate: true,
+      });
+      syncFromSettings(updated);
+      setLlmApiKey('');
+      setLlmKeyLabel('');
+      setLlmTestResult(null);
+      setFeedback({ type: 'ok', text: 'Key LLM baru disimpan & diaktifkan.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menambah key LLM.',
+      });
+    } finally {
+      setKeyBusy(null);
+    }
+  };
+
+  const handleActivateKey = async (id: string) => {
+    setFeedback(null);
+    setKeyBusy(`act-${id}`);
+    try {
+      const updated = await activateLlmKey(id);
+      syncFromSettings(updated);
+      const active = updated.llmKeys.find((k) => k.id === id);
+      if (active) {
+        setLlmBaseUrl(active.baseUrl);
+        setLlmModel(active.model);
+      }
+      setFeedback({ type: 'ok', text: 'Key aktif diganti.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengganti key aktif.',
+      });
+    } finally {
+      setKeyBusy(null);
+    }
+  };
+
+  const handleRevealKeyById = async (id: string) => {
+    setFeedback(null);
+    setKeyBusy(`rev-${id}`);
+    try {
+      const key = await revealLlmKey(id);
+      setLlmApiKey(key);
+      setShowLlmKey(true);
+      const row = settings?.llmKeys.find((k) => k.id === id);
+      if (row) {
+        setLlmBaseUrl(row.baseUrl);
+        setLlmModel(row.model);
+        setLlmKeyLabel(row.label);
+      }
+      setFeedback({ type: 'ok', text: 'Key ditampilkan di form — bisa diedit lalu Simpan.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengambil key.',
+      });
+    } finally {
+      setKeyBusy(null);
+    }
+  };
+
+  const handleDeleteKey = async (id: string) => {
+    if (!window.confirm('Hapus key LLM ini?')) return;
+    setFeedback(null);
+    setKeyBusy(`del-${id}`);
+    try {
+      const updated = await deleteLlmKey(id);
+      syncFromSettings(updated);
+      setFeedback({ type: 'ok', text: 'Key LLM dihapus.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus key.',
+      });
+    } finally {
+      setKeyBusy(null);
     }
   };
 
@@ -674,6 +772,73 @@ export default function AiSettingsPage() {
               )}
             </div>
 
+            {/* Saved LLM keys (multi) */}
+            {settings.llmKeys.length > 0 && (
+              <div className="mt-5">
+                <label className="mb-2 block text-xs font-medium text-zinc-300">
+                  Key LLM Tersimpan ({settings.llmKeys.length}) — pilih yang aktif
+                </label>
+                <div className="space-y-2">
+                  {settings.llmKeys.map((k) => (
+                    <div
+                      key={k.id}
+                      className={`flex flex-wrap items-center gap-2 rounded-xl border px-3.5 py-2.5 ${
+                        k.isActive
+                          ? 'border-emerald-500/50 bg-emerald-500/10'
+                          : 'border-studio-border bg-studio-elevated/60'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-xs font-semibold text-zinc-100">
+                            {k.label}
+                          </span>
+                          {k.isActive && (
+                            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                              AKTIF
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-zinc-400">
+                          <span>{k.model}</span>
+                          <span>{k.keyHint}</span>
+                          <span className="truncate">{k.baseUrl}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {!k.isActive && (
+                          <button
+                            type="button"
+                            disabled={keyBusy !== null}
+                            onClick={() => void handleActivateKey(k.id)}
+                            className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-50"
+                          >
+                            {keyBusy === `act-${k.id}` ? '...' : 'Pakai'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={keyBusy !== null}
+                          onClick={() => void handleRevealKeyById(k.id)}
+                          className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
+                        >
+                          {keyBusy === `rev-${k.id}` ? '...' : 'Lihat'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={keyBusy !== null}
+                          onClick={() => void handleDeleteKey(k.id)}
+                          className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
+                        >
+                          {keyBusy === `del-${k.id}` ? '...' : 'Hapus'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Quick Presets */}
             <div className="mt-5">
               <label className="mb-2 block text-xs font-medium text-zinc-300">
@@ -701,6 +866,18 @@ export default function AiSettingsPage() {
             </div>
 
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  Label Key (opsional)
+                </label>
+                <input
+                  type="text"
+                  value={llmKeyLabel}
+                  onChange={(e) => setLlmKeyLabel(e.target.value)}
+                  placeholder="Mis. Gemini utama / OpenRouter cadangan"
+                  className="w-full rounded-lg border border-studio-border bg-studio-elevated px-3.5 py-2.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-500/70"
+                />
+              </div>
               <div className="sm:col-span-2">
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
                   LLM API Key
@@ -828,6 +1005,19 @@ export default function AiSettingsPage() {
                     <Save className="h-3.5 w-3.5" />
                   )}
                   Simpan LLM
+                </button>
+                <button
+                  type="button"
+                  disabled={keyBusy !== null}
+                  onClick={() => void handleAddLlmKey()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/60 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-50"
+                >
+                  {keyBusy === 'add' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="h-3.5 w-3.5" />
+                  )}
+                  Tambah Key Baru
                 </button>
               </div>
             </div>

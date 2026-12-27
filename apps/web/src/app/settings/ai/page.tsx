@@ -64,6 +64,7 @@ export default function AiSettingsPage() {
   const [showLlmKey, setShowLlmKey] = useState(false);
   const [revealing, setRevealing] = useState(false);
   const [llmKeyLabel, setLlmKeyLabel] = useState('');
+  const [selectedLlmKeyId, setSelectedLlmKeyId] = useState<string | null>(null);
   const [keyBusy, setKeyBusy] = useState<string | null>(null);
 
   // Action feedback
@@ -189,6 +190,7 @@ export default function AiSettingsPage() {
             }
           : {
               target: 'llm',
+              ...(selectedLlmKeyId ? { keyId: selectedLlmKeyId } : {}),
               baseUrl: llmBaseUrl.trim(),
               model: llmModel.trim(),
               ...(llmApiKey.trim() ? { apiKey: llmApiKey.trim() } : {}),
@@ -253,6 +255,7 @@ export default function AiSettingsPage() {
       syncFromSettings(updated);
       setLlmApiKey('');
       setLlmKeyLabel('');
+      setSelectedLlmKeyId(null);
       setLlmTestResult(null);
       setFeedback({ type: 'ok', text: 'Key LLM baru disimpan & diaktifkan.' });
     } catch (err) {
@@ -271,6 +274,7 @@ export default function AiSettingsPage() {
     try {
       const updated = await activateLlmKey(id);
       syncFromSettings(updated);
+      setSelectedLlmKeyId(null);
       const active = updated.llmKeys.find((k) => k.id === id);
       if (active) {
         setLlmBaseUrl(active.baseUrl);
@@ -294,6 +298,7 @@ export default function AiSettingsPage() {
       const key = await revealLlmKey(id);
       setLlmApiKey(key);
       setShowLlmKey(true);
+      setSelectedLlmKeyId(id);
       const row = settings?.llmKeys.find((k) => k.id === id);
       if (row) {
         setLlmBaseUrl(row.baseUrl);
@@ -318,6 +323,7 @@ export default function AiSettingsPage() {
     try {
       const updated = await deleteLlmKey(id);
       syncFromSettings(updated);
+      if (selectedLlmKeyId === id) setSelectedLlmKeyId(null);
       setFeedback({ type: 'ok', text: 'Key LLM dihapus.' });
     } catch (err) {
       setFeedback({
@@ -798,6 +804,11 @@ export default function AiSettingsPage() {
                               AKTIF
                             </span>
                           )}
+                          {selectedLlmKeyId === k.id && (
+                            <span className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                              DIPILIH
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-zinc-400">
                           <span>{k.model}</span>
@@ -945,7 +956,14 @@ export default function AiSettingsPage() {
                 ) : (
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                 )}
-                <span>{llmTestResult.message}</span>
+                <span>
+                  {llmTestResult.label && (
+                    <span className="mr-1.5 rounded border border-current/30 px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                      {llmTestResult.label}
+                    </span>
+                  )}
+                  {llmTestResult.message}
+                </span>
               </div>
             )}
 

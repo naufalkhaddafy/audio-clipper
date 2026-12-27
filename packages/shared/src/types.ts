@@ -305,6 +305,8 @@ export interface AiTestResultDTO {
   message: string;
   latencyMs: number;
   modelFound?: boolean;
+  /** Label of the saved LLM key that was tested, when known. */
+  label?: string | null;
 }
 
 export interface ProjectDTO {

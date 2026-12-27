@@ -931,9 +931,21 @@ export function registerAiSettingsRoutes(
         }
       }
 
+      let testLabel: string | null = keyRow?.label ?? null;
+      // Only claim a saved label when we actually tested a stored key
+      // (candidate key typed in the form is an unsaved draft).
+      if (!isAsr && !testLabel && !rawCandidate) {
+        const activeRes = await pool.query<{ label: string }>(
+          `SELECT label FROM user_llm_keys WHERE user_id = $1 AND is_active LIMIT 1`,
+          [user.id],
+        );
+        testLabel = activeRes.rows[0]?.label ?? null;
+      }
+
       const result: AiTestResultDTO = {
         target,
         ...outcome,
+        label: testLabel,
       };
 
       return reply.send({ result });

@@ -143,6 +143,13 @@ export async function saveAiSettings(payload: {
   return data.settings;
 }
 
+export async function revealLlmKey(): Promise<string> {
+  const data = await apiFetch<{ apiKey: string }>('/api/settings/ai/llm/reveal', {
+    method: 'POST',
+  });
+  return data.apiKey;
+}
+
 export async function deleteAiKey(target: AiProviderTarget): Promise<AiSettingsDTO> {
   const data = await apiFetch<{ settings: AiSettingsDTO }>(`/api/settings/ai/${target}`, {
     method: 'DELETE',

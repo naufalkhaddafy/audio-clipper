@@ -281,6 +281,34 @@ export function registerAiSettingsRoutes(
   });
 
   /**
+   * POST /api/settings/ai/llm/reveal — Return the caller's own stored LLM API
+   * key in plaintext, so it can be inspected and replaced from the settings page.
+   * Owner-only: reads strictly the authenticated user's row.
+   */
+  app.post('/api/settings/ai/llm/reveal', { preHandler: requireAuth }, async (request, reply) => {
+    const user = request.authUser!;
+    const result = await pool.query<{ llm_api_key_enc: string | null }>(
+      `SELECT llm_api_key_enc FROM user_ai_settings WHERE user_id = $1 LIMIT 1`,
+      [user.id],
+    );
+    const enc = result.rows[0]?.llm_api_key_enc;
+    if (!enc) {
+      return reply.code(404).send({
+        error: 'LLM_KEY_MISSING',
+        message: 'Belum ada API key LLM tersimpan.',
+      });
+    }
+    try {
+      return reply.send({ apiKey: decryptSecret(enc, config.BYOK_ENCRYPTION_KEY) });
+    } catch {
+      return reply.code(500).send({
+        error: 'DECRYPT_FAILED',
+        message: 'Gagal mendekripsi API key LLM tersimpan. Simpan ulang key.',
+      });
+    }
+  });
+
+  /**
    * PUT /api/settings/ai — Save/update encrypted BYOK settings.
    * Passing an empty/undefined `apiKey` preserves the existing encrypted key.
    */

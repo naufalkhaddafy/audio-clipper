@@ -33,6 +33,7 @@ import {
   deleteAiKey,
   getAiSettings,
   getCurrentUser,
+  revealLlmKey,
   saveAiSettings,
   testAiSettings,
 } from '@/lib/api';
@@ -58,6 +59,7 @@ export default function AiSettingsPage() {
   const [llmModel, setLlmModel] = useState('gemini-2.5-flash');
   const [llmApiKey, setLlmApiKey] = useState('');
   const [showLlmKey, setShowLlmKey] = useState(false);
+  const [revealing, setRevealing] = useState(false);
 
   // Action feedback
   const [saving, setSaving] = useState<'asr' | 'llm' | null>(null);
@@ -209,6 +211,23 @@ export default function AiSettingsPage() {
       else setLlmTestResult(fallback);
     } finally {
       setTesting(null);
+    }
+  };
+
+  const handleRevealLlmKey = async () => {
+    setRevealing(true);
+    setFeedback(null);
+    try {
+      const key = await revealLlmKey();
+      setLlmApiKey(key);
+      setShowLlmKey(true);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengambil API key tersimpan.',
+      });
+    } finally {
+      setRevealing(false);
     }
   };
 
@@ -755,6 +774,21 @@ export default function AiSettingsPage() {
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
+                {settings.llm.hasKey && (
+                  <button
+                    type="button"
+                    disabled={revealing}
+                    onClick={() => void handleRevealLlmKey()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-elevated px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50"
+                  >
+                    {revealing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                    Lihat Key Tersimpan
+                  </button>
+                )}
                 {settings.llm.hasKey && (
                   <button
                     type="button"

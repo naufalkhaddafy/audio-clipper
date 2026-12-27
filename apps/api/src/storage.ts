@@ -18,19 +18,13 @@ export interface ObjectStream {
 }
 
 export interface StorageService {
-  createPresignedPutUrl: (params: {
-    key: string;
-    contentType: string;
-    contentLength?: number;
-    expiresInSeconds?: number;
-  }) => Promise<string>;
-  createPresignedGetUrl: (params: {
-    key: string;
-    downloadFilename?: string;
-    responseContentType?: string;
-    expiresInSeconds?: number;
-  }) => Promise<string>;
   getObjectStream: (params: { key: string; range?: string }) => Promise<ObjectStream | null>;
+  putObjectStream: (params: {
+    key: string;
+    body: Readable;
+    contentLength: number;
+    contentType: string;
+  }) => Promise<void>;
   headObject: (key: string) => Promise<{ contentLength: number; contentType?: string } | null>;
   deleteObjects: (keys: string[]) => Promise<void>;
 }
@@ -47,48 +41,13 @@ export function createStorageService(config: AppConfig): StorageService {
     endpoint: config.S3_ENDPOINT,
     forcePathStyle: config.S3_FORCE_PATH_STYLE,
     credentials,
-  });
-
-  // Public endpoint: used solely to sign Presigned URLs reachable by browsers
-  // (e.g. http://localhost:9000 locally or R2 endpoint in production).
-  const publicClient = new S3Client({
-    region: config.S3_REGION,
-    endpoint: config.S3_PUBLIC_ENDPOINT,
-    forcePathStyle: config.S3_FORCE_PATH_STYLE,
-    credentials,
+    // Streaming uploads: never ask the SDK to compute checksums client-side
+    // (it cannot hash a flowing request stream without buffering the whole body).
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
   });
 
   return {
-    async createPresignedPutUrl({ key, contentType, contentLength, expiresInSeconds }) {
-      const command = new PutObjectCommand({
-        Bucket: config.S3_BUCKET,
-        Key: key,
-        ContentType: contentType,
-        ...(contentLength ? { ContentLength: contentLength } : {}),
-      });
-
-      return getSignedUrl(publicClient, command, {
-        expiresIn: expiresInSeconds ?? config.PRESIGNED_PUT_TTL_SECONDS,
-      });
-    },
-
-    async createPresignedGetUrl({ key, downloadFilename, responseContentType, expiresInSeconds }) {
-      const command = new GetObjectCommand({
-        Bucket: config.S3_BUCKET,
-        Key: key,
-        ...(responseContentType ? { ResponseContentType: responseContentType } : {}),
-        ...(downloadFilename
-          ? {
-              ResponseContentDisposition: `attachment; filename="${sanitizeHeaderFilename(downloadFilename)}"`,
-            }
-          : {}),
-      });
-
-      return getSignedUrl(publicClient, command, {
-        expiresIn: expiresInSeconds ?? config.PRESIGNED_GET_TTL_SECONDS,
-      });
-    },
-
     async getObjectStream({ key, range }) {
       try {
         const response = await internalClient.send(
@@ -113,6 +72,34 @@ export function createStorageService(config: AppConfig): StorageService {
             : undefined;
         if (statusCode === 404) return null;
         throw err;
+      }
+    },
+
+    async putObjectStream({ key, body, contentLength, contentType }) {
+      // Stream straight to MinIO over a presigned internal URL. The SDK's own
+      // PutObject path insists on buffering for flexible checksums, which
+      // breaks (503 RequestTimeout) on multi-MB bodies; a raw fetch pipe does not.
+      const url = await getSignedUrl(
+        internalClient,
+        new PutObjectCommand({
+          Bucket: config.S3_BUCKET,
+          Key: key,
+          ContentType: contentType,
+        }),
+        { expiresIn: 60 },
+      );
+      const res = await fetch(url, {
+        method: 'PUT',
+        body,
+        duplex: 'half',
+        headers: {
+          'content-type': contentType,
+          'content-length': String(contentLength),
+        },
+      } as RequestInit);
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '');
+        throw new Error(`PUT ${key} failed: ${res.status} ${detail.slice(0, 200)}`);
       }
     },
 
@@ -158,8 +145,4 @@ export function createStorageService(config: AppConfig): StorageService {
       }
     },
   };
-}
-
-function sanitizeHeaderFilename(filename: string): string {
-  return filename.replace(/["\\\r\n]/g, '_').slice(0, 180) || 'clip';
 }

@@ -19,7 +19,6 @@ const envSchema = z.object({
   REDIS_URL: z.string().url(),
 
   S3_ENDPOINT: z.string().url(),
-  S3_PUBLIC_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default('us-east-1'),
   S3_BUCKET: z.string().min(1),
   S3_ACCESS_KEY_ID: z.string().min(1),
@@ -28,9 +27,6 @@ const envSchema = z.object({
     .string()
     .transform((v) => v.toLowerCase() === 'true')
     .default('true'),
-
-  PRESIGNED_PUT_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
-  PRESIGNED_GET_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(3600),
 
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(MEDIA_LIMITS.MAX_UPLOAD_BYTES),
   MAX_DURATION_SECONDS: z.coerce.number().int().positive().default(MEDIA_LIMITS.MAX_DURATION_SECONDS),
@@ -44,8 +40,7 @@ const envSchema = z.object({
   FASTER_WHISPER_TIMEOUT: z.coerce.number().int().min(30).max(14400).default(3600),
 });
 
-export type AppConfig = Omit<z.infer<typeof envSchema>, 'S3_PUBLIC_ENDPOINT' | 'CORS_ALLOWED_ORIGINS'> & {
-  S3_PUBLIC_ENDPOINT: string;
+export type AppConfig = Omit<z.infer<typeof envSchema>, 'CORS_ALLOWED_ORIGINS'> & {
   CORS_ORIGINS: string[];
 };
 
@@ -63,7 +58,6 @@ export function loadConfig(): AppConfig {
   const raw = parsed.data;
   cachedConfig = {
     ...raw,
-    S3_PUBLIC_ENDPOINT: raw.S3_PUBLIC_ENDPOINT ?? raw.S3_ENDPOINT,
     CORS_ORIGINS: raw.CORS_ALLOWED_ORIGINS.split(',')
       .map((origin) => origin.trim())
       .filter(Boolean),

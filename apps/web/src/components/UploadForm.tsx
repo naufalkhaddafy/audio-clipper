@@ -19,7 +19,7 @@ import {
   confirmProjectUpload,
   createProject,
   createProjectFromUrl,
-  uploadFileToPresignedUrl,
+  uploadProjectFile,
 } from '@/lib/api';
 import { formatBytes, formatDurationLabel } from '@/lib/format';
 
@@ -200,7 +200,7 @@ export function UploadForm({ onUploaded }: UploadFormProps) {
       });
 
       setUploadStage('uploading');
-      await uploadFileToPresignedUrl({
+      await uploadProjectFile({
         url: created.upload.url,
         file,
         headers: created.upload.headers,

@@ -256,10 +256,10 @@ export async function createProjectFromUrl(params: {
 }
 
 /**
- * Direct browser-to-storage upload via Presigned PUT URL using XMLHttpRequest
- * so we can report accurate byte-level upload progress (0-100%).
+ * Upload to the same-origin API proxy with XHR so we can report accurate
+ * byte-level progress (0-100%). No CORS involved: the API streams to storage.
  */
-export function uploadFileToPresignedUrl(params: {
+export function uploadProjectFile(params: {
   url: string;
   file: File;
   headers: Record<string, string>;
@@ -285,20 +285,20 @@ export function uploadFileToPresignedUrl(params: {
         params.onProgress(100);
         resolve();
       } else {
-        reject(
-          new Error(
-            `Gagal mengunggah langsung ke storage (HTTP ${xhr.status}). Pastikan CORS MinIO/R2 sudah aktif.`,
-          ),
-        );
+        // Try to surface the API's own JSON error message when available.
+        let detail = `HTTP ${xhr.status}`;
+        try {
+          const body = JSON.parse(xhr.responseText) as { error?: string; message?: string };
+          detail = body.message ?? body.error ?? detail;
+        } catch {
+          /* non-JSON response, keep the status code */
+        }
+        reject(new Error(`Gagal mengunggah audio: ${detail}`));
       }
     };
 
     xhr.onerror = () => {
-      reject(
-        new Error(
-          'Koneksi ke Object Storage terputus saat mengunggah. Periksa koneksi jaringan dan konfigurasi CORS storage.',
-        ),
-      );
+      reject(new Error('Koneksi ke server terputus saat mengunggah. Periksa koneksi jaringan lalu coba lagi.'));
     };
 
     xhr.send(params.file);

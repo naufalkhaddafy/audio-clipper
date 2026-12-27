@@ -363,7 +363,6 @@ export interface CreateProjectResponseDTO {
     url: string;
     headers: Record<string, string>;
     storageKey: string;
-    expiresInSeconds: number;
   };
 }
 

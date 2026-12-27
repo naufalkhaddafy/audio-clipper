@@ -51,6 +51,28 @@ export async function buildApp(deps: AppDependencies): Promise<FastifyInstance> 
     secret: config.SESSION_SECRET,
   });
 
+  // Upload proxy receives raw binary streams: hand the payload stream through
+  // untouched so it can be piped straight into object storage (no buffering).
+  for (const mime of [
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/x-wav',
+    'audio/wave',
+    'audio/mp4',
+    'audio/m4a',
+    'audio/x-m4a',
+    'audio/aac',
+    'audio/ogg',
+    'audio/flac',
+    'audio/x-flac',
+    'audio/webm',
+    'audio/opus',
+    'application/octet-stream',
+  ]) {
+    app.addContentTypeParser(mime, (_request, payload, done) => done(null, payload));
+  }
+
   app.setErrorHandler((error, request, reply) => {
     request.log.error({ err: error }, 'Unhandled request error');
 

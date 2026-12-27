@@ -19,7 +19,6 @@ export interface EditorDataDTO {
       length?: number;
       durationSeconds?: number;
     };
-    expiresInSeconds: number;
   };
   transcript: {
     provider: string;

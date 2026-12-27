@@ -369,12 +369,7 @@ export function registerProjectRoutes(
     );
 
     const row = insertResult.rows[0]!;
-    const uploadUrl = await storage.createPresignedPutUrl({
-      key: sourceKey,
-      contentType: data.mimeType,
-      contentLength: data.fileSizeBytes,
-      expiresInSeconds: config.PRESIGNED_PUT_TTL_SECONDS,
-    });
+    const uploadUrl = `/api/projects/${projectId}/upload`;
 
     await recordAndPublishEvent(pool, redis.commandClient, {
       projectId,
@@ -393,7 +388,6 @@ export function registerProjectRoutes(
           'Content-Type': data.mimeType,
         },
         storageKey: sourceKey,
-        expiresInSeconds: config.PRESIGNED_PUT_TTL_SECONDS,
       },
     };
 
@@ -539,6 +533,88 @@ export function registerProjectRoutes(
     }
 
     return reply.send({ project: mapProjectRow(row) });
+  });
+
+  /**
+   * 2b) Same-origin upload proxy. Streams the raw request body straight into
+   *     object storage (internal endpoint) so browsers on the public domain
+   *     never need a reachable storage hostname or CORS on the bucket.
+   *     The consuming app must have registered a raw-body parser for
+   *     `application/octet-stream` (see app.ts).
+   */
+  app.put('/api/projects/:id/upload', { preHandler: requireAuth }, async (request, reply) => {
+    const params = uuidParamSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: 'INVALID_PROJECT_ID' });
+
+    const user = request.authUser!;
+    const projectResult = await pool.query<ProjectRow>(
+      `SELECT * FROM projects WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [params.data.id, user.id],
+    );
+    const project = projectResult.rows[0];
+    if (!project) return reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
+    if (project.status !== 'UPLOADING') {
+      return reply.code(409).send({
+        error: 'PROJECT_NOT_UPLOADING',
+        message: 'Proyek ini sudah melewati tahap unggah.',
+      });
+    }
+
+    const contentType =
+      typeof request.headers['content-type'] === 'string' && request.headers['content-type']
+        ? request.headers['content-type']
+        : project.mime_type;
+    const normalizedType = contentType.toLowerCase().split(';')[0]!.trim();
+    const expectedType = project.mime_type.toLowerCase();
+    // Reject obviously wrong payloads (e.g. a JSON body) without being picky
+    // about audio/* aliases the browser may send.
+    if (normalizedType !== 'application/octet-stream' && !normalizedType.startsWith('audio/')) {
+      return reply.code(400).send({
+        error: 'MIME_MISMATCH',
+        message: `Jenis file tidak sesuai (diharapkan ${expectedType}).`,
+      });
+    }
+
+    const declaredLength = Number(request.headers['content-length'] ?? NaN);
+    const maxBytes = config.MAX_UPLOAD_BYTES;
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      return reply.code(413).send({
+        error: 'FILE_TOO_LARGE',
+        message: `File melebihi batas ${maxBytes} byte.`,
+      });
+    }
+
+    const stream = request.raw;
+
+    try {
+      await storage.putObjectStream({
+        key: project.source_storage_key,
+        body: stream,
+        contentLength: Number.isFinite(declaredLength)
+          ? declaredLength
+          : Number(project.file_size_bytes),
+        contentType,
+      });
+    } catch (err) {
+      request.log.error({ err }, 'upload proxy failed');
+      if (!reply.sent) {
+        return reply.code(502).send({
+          error: 'UPLOAD_FAILED',
+          message: 'Gagal meneruskan file ke penyimpanan.',
+        });
+      }
+      return reply;
+    }
+
+    // Post-check: a chunked upload has no declared length, so cap it after the fact.
+    const stored = await storage.headObject(project.source_storage_key);
+    const received = stored?.contentLength ?? 0;
+    if (received > maxBytes) {
+      await storage.deleteObjects([project.source_storage_key]);
+      return reply.code(413).send({ error: 'FILE_TOO_LARGE' });
+    }
+
+    return reply.code(200).send({ ok: true, bytes: received });
   });
 
   /**
@@ -965,7 +1041,6 @@ export function registerProjectRoutes(
           audioUrl,
           peaksUrl,
           waveformMetadata: project.waveform_metadata,
-          expiresInSeconds: config.PRESIGNED_GET_TTL_SECONDS,
         },
         transcript: transcriptRow
           ? {
